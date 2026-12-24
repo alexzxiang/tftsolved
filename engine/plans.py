@@ -61,9 +61,27 @@ def build_plans(static):
 
 
 def pbe_comps(static):
+    """The comps the line finder ranks: MetaTFT's (metatft_comps), each with its tftflow guide when tftflow has one,
+    plus tftflow's lines MetaTFT doesn't list or that need a hero augment (tools/import_tftflow.py; private)."""
+    rows = metatft_comps(static)
+    f = Path(__file__).resolve().parent.parent / "data" / "manual" / f"{static['set']}.tftflow.json"
+    if not rows or not f.exists():
+        return rows
+    tf = json.loads(f.read_text())
+    roster = {u["name"] for u in static["units"]}
+    names = {c["name"] for c in rows}
+    out = [dict(c, guide=tf["guides"].get(c["name"])) for c in rows]
+    for x in tf.get("lines", []):
+        if x["name"] not in names and all(u in roster for u in x["units"]):
+            out.append(x)
+    return out
+
+
+def metatft_comps(static):
     """MetaTFT PBE comp averages, if saved (private, gitignored): [] otherwise. Names mapped to the roster:
     Akali is an unlock fork here ("Akali (K/DA)" / "Akali (True Damage)", by the comp's trait), "Nunu" is
     Nunu & Willump; summons on early boards (Beach Pop's instruments) aren't shop units and are dropped."""
+    from meta import unit_name
     f = Path(__file__).resolve().parent.parent / "data" / "manual" / f"{static['set']}.metatft_pbe.json"
     if not f.exists():
         return []
@@ -72,13 +90,11 @@ def pbe_comps(static):
     extra = f.parent / f"{static['set']}.lolchess_comps.json"         # tools/import_lolchess.py: variants + new comps
     rows = json.loads(f.read_text())["comps"] + (json.loads(extra.read_text())["comps"] if extra.exists() else [])
     for c in rows:
-        def name(u):
-            if u == "Akali":
-                return "Akali (True Damage)" if "True Damage" in c["name"] else "Akali (K/DA)"
-            return {"Nunu": "Nunu & Willump"}.get(u, u)
-        fix = lambda us: [name(u) for u in us if name(u) in roster]           # noqa: E731
+        name = lambda u: unit_name(u, c["name"])                               # noqa: E731
+        fix = lambda us: list(dict.fromkeys(name(u) for u in us if name(u) in roster))    # (two Barons count once)  # noqa: E731
         out.append(dict(c, units=fix(c["units"]),
-                        board=[dict(b, unit=name(b["unit"])) for b in c.get("board", []) if name(b["unit"]) in roster],
+                        board=list({name(b["unit"]): dict(b, unit=name(b["unit"])) for b in reversed(c.get("board", []))
+                                   if name(b["unit"]) in roster}.values())[::-1],
                         early=[dict(e, units=fix(e["units"])) for e in c.get("early", [])]))
     return out
 

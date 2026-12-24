@@ -38,6 +38,8 @@ SUGGESTIONS = 4         # how many suggested lines the page shows (display)
 SUGGESTIONS_MIN = 3     # with units held, at least this many (the next likeliest lines fill a tight realistic set)
 VARIANT_OVERLAP = 0.8  # comps sharing this share of units are one family on the suggestion strip (display)
 INVESTED_COST = 5       # a 2-star of this cost or more is a board's carry even without items (realistic set only)
+CAPSTONE_COST = 7       # Set 19's 7-costs (Baron Nashor, Rakan, Smeech, Sona): a comp is built around one
+ADJACENT = 2            # adjacent openers shown per tftflow opener (display only)
 ODDS_OPENER = 0.9       # line odds: likelihood of a unit on the comp's MetaTFT opener boards (sorting only)
 TIERS_PRIOR = [("OP", 3.5), ("S+", 3.8), ("S", 4.1), ("A", 4.4), ("B", 4.7), ("C", 99)]
 ARTIFACT_BASE = None    # filled lazily: the mean holder change (MetaTFT holder changes run negative)
@@ -88,7 +90,7 @@ def catalog(static):
                             "kind": t.get("kind"), "summary": (tinfo.get(t["name"]) or {}).get("summary"),
                             "effects": (tinfo.get(t["name"]) or {}).get("effects") or {}} for t in static["traits"]],
             "recipes": {it: sorted(k) for k, it in build.items()},
-            "icons": _icons(),
+            "icons": _icons(), "asof": meta.asof(static["set"]),
             "components": sorted(comps), "completed": sorted(set(build.values())), "artifacts": arts,
             "radiants": sorted(r["name"] for r in audit.get("radiants", [])), "emblems": emblems,
             "augments": sorted(({"name": a["name"], "tier": a.get("tier"), "category": a.get("category"),
@@ -139,7 +141,7 @@ def unit_kind(u):
 
 COUNTERS = {    # unlock counters in words; {n} is the threshold
     "hyperpop_casts": "{n} casts by Hyperpop units", "hyperpop_kills": "{n} kills by Hyperpop units",
-    "captivated_seconds": "enemies Captivated for {n}s in total", "rock_combats": "field Rock for {n} combats",
+    "captivated_seconds": "enemies Captivated for {n}s in total",
     "xayah_ally_damage": "{n} damage dealt by allies while Xayah is fielded", "bling": "{n} True Damage bling",
     "ionic_cheers": "{n} Ionic Spark fan cheers", "xayah_interest": "{n} interest earned while Xayah is fielded",
     "xayah_player_damage": "{n} player damage dealt while Xayah is fielded", "hype": "{n} Hyperpop hype",
@@ -311,9 +313,53 @@ def item_gains(static, plan, held, cat, det=None):
     return out
 
 
+@functools.lru_cache(maxsize=None)
 def conditions(set_name):
-    f = ROOT / "data" / "manual" / f"{set_name}.conditions.json"
-    return json.loads(f.read_text())["conditions"] if f.exists() else []
+    """Our hand-written conditions, then tftflow's (tools/import_tftflow.py: each comp's strong conditions and its
+    conditions page, private)."""
+    out = []
+    for f, key in ((ROOT / "data" / "manual" / f"{set_name}.conditions.json", "conditions"),
+                   (ROOT / "data" / "manual" / f"{set_name}.tftflow.json", "engine_conditions")):
+        if f.exists():
+            out += json.loads(f.read_text()).get(key, [])
+    return out
+
+
+def opener_met(static, formula, owned):
+    """A tftflow opener formula held: its named units, and a different unit for each trait slot."""
+    named = [s["unit"] for s in formula if "unit" in s]
+    if not all(u in owned for u in named):
+        return False
+    free = [u for u in owned if u not in named]
+    for t in (s["trait"] for s in formula if "trait" in s):
+        hit = next((u for u in free if t in _traits(static, u)), None)
+        if not hit:
+            return False
+        free.remove(hit)
+    return True
+
+
+def opener_units(c):
+    """Units on the comp's MetaTFT openers or its tftflow guide's (named units and the example board)."""
+    g = c.get("guide") or {}
+    return {u for e in c.get("early", []) for u in e["units"]} | \
+        {u for o in g.get("openers", []) for u in o["example"] + [x["unit"] for x in o["formula"] if "unit" in x]}
+
+
+def needs(c, held, augments):
+    """What the comp's tftflow guide requires that you don't hold: a hero augment (the line doesn't exist without it)
+    or an emblem (held, or a Spatula to build it)."""
+    out = []
+    for r in (c.get("guide") or {}).get("requires", []):
+        if r["kind"] == "augment":
+            ok = r["name"] in augments
+        elif r["name"].endswith("Emblem"):
+            ok = r["name"] in held["emblems"] or "Spatula" in held["components"]
+        else:
+            ok = r["name"] in held["completed"] + held["artifacts"] + held["radiants"]
+        if not ok:
+            out.append({"kind": r["kind"], "name": r["name"]})
+    return out
 
 
 def met(static, cond, owned, held, aug_tags):
@@ -336,6 +382,10 @@ def met(static, cond, owned, held, aug_tags):
         return len(held["emblems"]) >= c["emblems_any"]
     if "augment" in c:
         return any(c["augment"] in tg for tg in aug_tags)
+    if "augment_name" in c:
+        return c["augment_name"] in held.get("augments", ())
+    if "opener" in c:
+        return opener_met(static, c["opener"], owned)
     return False
 
 
@@ -405,17 +455,23 @@ def _traits(static, u):
     return next((x["traits"] for x in static["units"] if x["name"] == u), [])
 
 
+_OPS = {}
+
+
 def opener_strengths(static):
     """{units on board: sorted strengths of the meta openers that size}: MetaTFT lists core units only, so a
     board is compared with openers of the same size, not the same level. Stars as pairs usually go: 1-costs
     2-star from level 5, 2-costs from level 6."""
+    if static["set"] in _OPS:
+        return _OPS[static["set"]]
     out = {}
     for c in pbe_comps(static):
         for e in c.get("early", []):
             board = opener_board(static, e)
             if board:
                 out.setdefault(len(board), []).append(board_score(static, board))
-    return {n: sorted(v) for n, v in out.items()}
+    _OPS[static["set"]] = {n: sorted(v) for n, v in out.items()}
+    return _OPS[static["set"]]
 
 
 def board_score(static, board):
@@ -428,6 +484,57 @@ def opener_board(static, e):
     lv = e["level"]
     return [{"unit": u, "stars": 2 if (cost.get(u, 9) == 1 and lv >= 5) or (cost.get(u, 9) == 2 and lv >= 6) else 1}
             for u in e["units"]]
+
+
+_ADJ = {}
+
+
+def adjacent_openers(static, c, opener, pool):
+    """Openers one swap from a tftflow opener's example board, ours: a slot the comp's final board doesn't play (or a
+    trait slot, "any Slayer") takes a buyable unit of at most its cost that shares its trait (the slot's trait), kept
+    when the fight model rates the board at least as strong. The strongest ADJACENT, each placed among MetaTFT's
+    openers of that size (pool)."""
+    units = list(opener["example"])
+    key = (static["set"], c["name"], tuple(units))
+    if key not in _ADJ:
+        cost = {u["name"]: u["cost"] for u in static["units"]}
+        locked = {u["unit"] for u in static["unlocks"]}
+        slots = opener["formula"] if len(opener["formula"]) == len(units) else [{"unit": u} for u in units]
+        score = lambda b: board_score(static, opener_board(static, {"level": len(b), "units": b}))   # noqa: E731
+        base, found, seen = score(units), [], set()
+        for i, (u, slot) in enumerate(zip(units, slots)):
+            if "unit" in slot and u in c["units"]:
+                continue                                   # the comp's own units stay: they are the transition
+            want = {slot["trait"]} if "trait" in slot else set(_traits(static, u))
+            for v in static["units"]:
+                b = units[:i] + [v["name"]] + units[i + 1:]
+                if v["name"] in units or v["name"] in locked or v["cost"] > cost.get(u, 1) or not want & set(v["traits"]) \
+                        or frozenset(b) in seen:
+                    continue
+                seen.add(frozenset(b))
+                sc = score(b)
+                if sc >= base:
+                    found.append((sc, u, v["name"], b))
+        found.sort(key=lambda x: -x[0])
+        _ADJ[key] = (base, found[:ADJACENT])
+    base, found = _ADJ[key]
+    pct = lambda sc: round(sum((x < sc) + 0.5 * (x == sc) for x in pool) / len(pool), 2) if pool else None   # noqa: E731
+    return pct(base), [{"units": b, "swap": [u, n], "stronger_than": pct(sc)} for sc, u, n, b in found]
+
+
+def guide_view(static, c, owned, pool_by_size):
+    """The comp's tftflow guide for the card: openers (held? adjacent ones), economy plan, tips, when to play."""
+    g = c.get("guide")
+    if not g:
+        return None
+    ops = []
+    for o in g["openers"]:
+        base, adj = adjacent_openers(static, c, o, pool_by_size.get(len(o["example"])) or [])
+        ops.append({"name": o["name"], "formula": o["formula"], "example": o["example"], "stronger_than": base,
+                    "have": [u for u in o["example"] if u in owned], "held": opener_met(static, o["formula"], owned),
+                    "adjacent": adj})
+    return {k: g[k] for k in ("name", "url", "tier", "econ", "when_to_play", "tips", "econ_plan", "core_items",
+                              "good_items", "variations")} | {"openers": ops}
 
 
 def midgame(static, plan, comp):
@@ -484,7 +591,7 @@ def stages(static, c, p, det):
     placed on the hex grid. Stars: openers as pairs usually go; level 7-8 boards 2-star up to 3-costs; level 9+
     and final at the comp's targets. Items: the carries' best-in-slot from level 8 on."""
     cost = {u["name"]: u["cost"] for u in static["units"]}
-    fixed = dict((det or {}).get("positions") or [])
+    fixed = dict((det or {}).get("positions") or []) or {b["unit"]: b["hex"] for b in c.get("board", []) if "hex" in b}
     target = {b["unit"]: b.get("stars", 1) for b in c.get("board", [])}
     items = {b["unit"]: b.get("items", []) for b in c.get("board", []) if b.get("items")}
 
@@ -504,6 +611,15 @@ def stages(static, c, p, det):
         if e["level"] <= 6:
             out.append({"key": f"o{e['level']}", "label": f"Lvl {e['level']}", "group": "Opener", "units": board(e["units"], e["level"], False),
                         "note": f"MetaTFT's most common level-{e['level']} board (core units only): {e['round_win_rate']:.0%} round win rate"})
+    for k, o in enumerate((c.get("guide") or {}).get("openers", [])):
+        if not o["example"]:
+            continue
+        slots = ", ".join(x.get("unit") or f"any {x['trait']}" for x in o["formula"])
+        out.append({"key": f"t{k}", "label": o["name"], "group": "tftflow opener", "units": board(o["example"], len(o["example"]), False),
+                    "note": f"tftflow's {o['name']} opener: {slots}. Example shown.",
+                    "alternatives": [{"units": a["units"], "note": f"ours: {a['swap'][0]} → {a['swap'][1]}"
+                                      + (f", stronger than {a['stronger_than']:.0%} of openers its size" if a["stronger_than"] is not None else "")}
+                                     for a in adjacent_openers(static, c, o, opener_strengths(static).get(len(o["example"])) or [])[1]]})
     levels = (det or {}).get("levels") or {}
     share = (det or {}).get("level_share") or {}
     for lv in (7, 8, 9, 10):
@@ -565,7 +681,7 @@ def progression(det, c):
 def top4_line(set_name="TFTSet19"):
     """Top-4 share from average place, least squares over MetaTFT's comps (2026-11-23: 43 comps, r = -0.992,
     residual sd 0.014): for comps without MetaTFT placements (lolchess-only ones, on MetaTFT's place scale)."""
-    xs = [(c["avg_place"], sum(pl[:4]) / sum(pl)) for c in pbe_comps(load_set(set_name)) if c.get("source") != "lolchess"
+    xs = [(c["avg_place"], sum(pl[:4]) / sum(pl)) for c in pbe_comps(load_set(set_name)) if c.get("source") not in ("lolchess", "tftflow")
           for pl in [(meta.details(set_name).get(c["name"]) or {}).get("placements") or []] if len(pl) == 8 and sum(pl)]
     if len(xs) < 3:
         return lambda a: 0.5
@@ -578,8 +694,16 @@ def comp_stats(det, c):
     pl = (det or {}).get("placements") or []
     ppg = (det or {}).get("players_per_game") or []
     return {"top4": round(sum(pl[:4]) / (sum(pl) or 1), 3) if len(pl) == 8 else round(top4_line()(c["avg_place"]), 3),
-            "win": round(pl[0], 3) if pl else c.get("win_rate"),
+            "win": round(pl[0], 3) if pl else c.get("win_rate"), "lp": expected_lp(det),
             "placements": pl, "contested": round(1 - ppg[0] - ppg[1], 3) if len(ppg) >= 2 else None}
+
+
+def at_rank(st, shift):
+    """comp_stats moved to a rank whose average place differs by `shift`: top 4 along MetaTFT's own line (top4_line),
+    LP from both (the LP table is exactly 40 - 10 x place + 10 if top 4)."""
+    d4 = top4_line()(4.5 + shift) - top4_line()(4.5)
+    return dict(st, top4=round(min(1.0, max(0.0, st["top4"] + d4)), 3),
+                lp=round(st["lp"] - 10 * shift + 10 * d4, 1) if st.get("lp") is not None else None)
 
 
 def flex_units(det, c):
@@ -629,7 +753,7 @@ def unit_role(static, c, u, det):
     rate = {x: pr for x, _, pr in (det or {}).get("units") or []}
     if u in c["units"] or rate.get(u, 0.0) >= 0.1:
         return "keep"
-    if u in {x for e in c.get("early", []) for x in e["units"]}:
+    if u in opener_units(c):
         return "opener"
     return "tempo"
 
@@ -643,6 +767,14 @@ def odds_calibration():
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+def realistic_tau(n_units):
+    """The conformal cut-off for a board of n units: one per size bucket (small early boards point less clearly at a
+    line, so they keep more), else the global one."""
+    cal = odds_calibration()
+    by = sorted((int(k), v) for k, v in (cal.get("tau_by_size") or {}).items())
+    return next((v for k, v in by if n_units <= k), by[-1][1] if by else cal.get("tau", 0.0))
+
+
 def odds_tables(static, comps, details):
     """Per comp: (log prior, {unit: (on its openers, base likelihood)}) and the generic opener rates, for line_odds.
     Base likelihood: the unit's play rate in the comp's final boards (1 if on its listed board), or its chance of
@@ -654,6 +786,7 @@ def odds_tables(static, comps, details):
         rate = {u: min(1.0, pr) for u, _, pr in det.get("units") or []}
         for u in c["units"]:
             rate[u] = 1.0
+        # MetaTFT's openers only: tftflow's made held-out odds worse (top-1 0.824 -> 0.805 on 2,000 sampled boards)
         opener = {u for e in c.get("early", []) for u in e["units"]}
         units = set(rate) | opener | set(generic)
         out[c["name"]] = (math.log(max(c.get("pick_rate", 0.01), 0.01)),
@@ -813,7 +946,7 @@ def level_at(set_name, rnd):
     from power import _rnd
     lv = []
     for c in pbe_comps(load_set(set_name)):
-        if c.get("source") != "lolchess" and c.get("levelling"):
+        if c.get("source") not in ("lolchess", "tftflow") and c.get("levelling"):
             lv.append((max((e["level"] for e in c["levelling"] if e["stage"] is None or _rnd(e["stage"]) <= _rnd(rnd)), default=3),
                        c.get("pick_rate") or 0))
     lv.sort()
@@ -912,6 +1045,8 @@ def clean_input(static, inp):
             strs(filters[k], f"filters.{k}")
     if filters.get("sort", "tier") not in ("tier", "fit", "place", "odds", "lp", "top4"):
         raise ValueError("filters.sort must be tier, fit, place, odds, lp or top4")
+    if filters.get("rank") not in (None, "", *meta.ranks(static["set"])):
+        raise ValueError(f"filters.rank must be one of {', '.join(meta.ranks(static['set'])) or '(none saved)'}")
     return dict(inp, units=units, items=strs(inp.get("items") or [], "items"), augments=strs(inp.get("augments") or [], "augments"),
                 filters=filters), unknown
 
@@ -948,17 +1083,20 @@ def find(static, inp):
     details = meta.details(static["set"])
     acat = A.catalog(static["set"])
     aug_tags = [A.tags(a, "", static, acat)[0] for a in inp.get("augments") or []]
+    held["augments"] = list(inp.get("augments") or [])
     conds_met = [cd for cd in conditions(static["set"]) if met(static, cd, owned, held, aug_tags)]
     out = []
     odds = line_odds(static, owned, pbe_comps(static), details)
     tempo = tempo_shifts(static, plans, inp.get("hp"), stage or (usual_round(static["set"], len(mine)) if mine else None))
+    by_rank = meta.ranks(static["set"])
+    rank_name = filt.get("rank") or None
     held_any = any(held[k] for k in ("components", "completed", "artifacts", "radiants", "emblems")) or bool(inp.get("augments"))
     for c in pbe_comps(static):
         p = plans.get(c["name"])
         if not p:
             continue
         p = dict(p, units=c["units"])
-        allu = set(c["units"]) | {u for e in c.get("early", []) for u in e["units"]}
+        allu = set(c["units"]) | opener_units(c)
         traits = {t for u in c["units"] for t in _traits(static, u)}
         arch = archetype(static, p, c)
         if not _passes(filt, arch, p, allu, traits):
@@ -983,8 +1121,11 @@ def find(static, inp):
                  "augments": sum(x[1] for x in ag),
                  "tempo": -(tempo.get(c["name"]) or {}).get("places", 0.0),
                  "conditions": 0.0}
+        # the comp's average at each rank (a tftflow line on a MetaTFT board: that comp's); too rare there: Platinum+
+        at = {k: v[n]["avg_place"] for k, v in by_rank.items() for n in (c["name"], c.get("parent")) if n in v}
+        avg = at.get(rank_name, c["avg_place"])
         # the HP chain's shift is in places already (its chain is anchored to MetaTFT's average): added, not adjust()ed
-        place = min(8.0, max(1.0, adjust(c["avg_place"], sum(v for k, v in gains.items() if k != "tempo")) - gains["tempo"]))
+        place = min(8.0, max(1.0, adjust(avg, sum(v for k, v in gains.items() if k != "tempo")) - gains["tempo"]))
         early = []
         for e in sorted(c.get("early", []), key=lambda e: e["level"]):
             board = opener_board(static, e)
@@ -996,7 +1137,8 @@ def find(static, inp):
         unlocks = [{"unit": u, "min_level": locks[u].get("min_level"), "condition": describe(locks[u]["when"])}
                    for u in c["units"] if u in locks]
         out.append({
-            "name": c["name"], "units": c["units"], "style": c["style"], "metatft_tier": c["tier"], "avg_place": c["avg_place"],
+            "name": c["name"], "units": c["units"], "style": c["style"], "metatft_tier": c["tier"], "avg_place": avg,
+            "by_rank": dict({"platinum": c["avg_place"]}, **at), "rank": rank_name if rank_name in at else "platinum",
             "source": c.get("source", "metatft"), "parent": c.get("parent"),
             "pick_rate": c["pick_rate"], "win_rate": c["win_rate"], "adjusted_place": round(place, 2),
             "tier": tier_of(place), "fit": round(fit, 2), "uses": used, "gains": {k: round(v, 2) for k, v in gains.items()},
@@ -1004,7 +1146,7 @@ def find(static, inp):
             "emblem_notes": [{"item": e, "trait": t, "places": g, "why": w} for e, t, g, w in em],
             "augment_notes": [{"augment": a, "places": g, "why": w, "expert_set18": x, "kind": k} for a, g, w, x, k in ag],
             "tempo_note": tempo.get(c["name"]), "unlock_arrival": unlock_arrival(static, c, det),
-            "stages": stages(static, c, p, det), "progression": progression(det, c), "stats": dict(comp_stats(det, c), lp=expected_lp(det)),
+            "stages": stages(static, c, p, det), "progression": progression(det, c), "stats": at_rank(comp_stats(det, c), avg - c["avg_place"]),
             "odds": round(odds.get(c["name"], 0.0), 4), "playbook": playbook(arch),
             "pivot": {k: [u for u in owned if unit_role(static, c, u, det) == k] for k in ("keep", "opener", "tempo")},
             "flex": flex_units(det, c), "comp_items": comp_items(det, c), "best_augments": best_augments(static, c, p, arch, det),
@@ -1018,6 +1160,8 @@ def find(static, inp):
             "artifact_holders": _artifact_holders(static, c["units"]),
             "levelling": c.get("levelling", []), "final_level_share": c.get("final_level_share", {}),
             "carries": main_carry_first(c["name"], p["carries"]), "archetype": arch,
+            "needs": needs(c, held, held["augments"]), "place_basis": c.get("place_basis"),
+            "guide": guide_view(static, c, owned, openers),
         })
     rank = {t: i for i, (t, _) in enumerate(tiers())}
     min_fit = filt.get("min_fit", 0)              # every comp: a board can pivot anywhere; odds say where it leads
@@ -1040,7 +1184,7 @@ def find(static, inp):
     # opener for any line, not a reason to reroll.
     total = sum(c.get("pick_rate", 0.0) for c in pbe_comps(static)) or 1.0
     prior = {c["name"]: (c.get("pick_rate", 0.0) or 0.0) / total for c in pbe_comps(static)}
-    best, tau = max(odds.values(), default=0.0), odds_calibration().get("tau", 0.0)
+    best, tau = max(odds.values(), default=0.0), realistic_tau(len(owned))
     fitness = lambda r: sum(r["gains"][k] for k in ("items", "artifacts", "emblems", "augments"))
     fits = sorted(fitness(r) for r in out)
     top_fit = fits[(3 * len(fits)) // 4] if fits else 0.0     # the top quarter of comps by how well your items fit
@@ -1052,8 +1196,11 @@ def find(static, inp):
         # frontline piece fits anywhere) keeps the comp open: the odds ask where boards like yours came from, and four
         # filler units outvote one 3-star carry; a pro builds around the carry they have
         cs = r["carries"]
+        # a 7-cost capstone anchors any comp whose board lists it, itemised or not (MetaTFT's Prodigy Malzahar plays an
+        # unitemised Baron on 35% of its boards at avg place 2.74)
         r["anchors"] = [{"unit": u, "stars": x["stars"], "items": len(x["items"])} for u, x in invested.items()
-                        if u in cs[:1] or (u in cs[:2] and unit_kind(u) != "tank")]
+                        if u in cs[:1] or (u in cs[:2] and unit_kind(u) != "tank")
+                        or (cost.get(u, 1) >= CAPSTONE_COST and u in r["units"])]
         if owned:                     # realistic: within the conformal cut-off of the likeliest line (odds_calibration)
             r["reachable"] = (odds.get(r["name"], 0.0) >= tau * best and bool(r["pivot"]["keep"] or r["pivot"]["opener"])) \
                 or bool(r["anchors"])
@@ -1061,9 +1208,13 @@ def find(static, inp):
             r["reachable"] = not held_any or (fitness(r) > 0 and fitness(r) >= top_fit)
         # closed: a carry you can no longer unlock (a window you're past) -- the line isn't open to this board
         carries = set(r["carries"][:1]) | {b["unit"] for b in r["endgame"] if len(b["items"]) >= 2}
-        r["closed"] = [a["unit"] for a in r["availability"] if a["status"] == "closed" and a["unit"] in carries]
-        if r["closed"]:
-            r["reachable"] = False
+        # (unless at least 1 in 10 of its MetaTFT boards do without: Hyperpop past 2-4 without Seraphine is still Hyperpop)
+        det = details.get(r["name"]) or details.get(r["stats"].get("parent") or "") or {}
+        rate = {u: pr for u, _, pr in det.get("units") or []}
+        r["closed"] = [a["unit"] for a in r["availability"] if a["status"] == "closed" and a["unit"] in carries
+                       and rate.get(a["unit"], 1.0) > 0.9]
+        if r["closed"] or any(n["kind"] == "augment" for n in r["needs"]):
+            r["reachable"] = False             # a hero-augment line doesn't exist without the augment
     # one card per family: a comp sharing VARIANT_OVERLAP of its units with a better suggestion is listed as its variant
     suggested = []
 
@@ -1082,13 +1233,14 @@ def find(static, inp):
     # conformal set (tau_stretch keeps the board's comp 99% of the time) that still keep or open with a unit you hold
     # -- never a line the odds rule out, or one you'd start from scratch
     tau_s = odds_calibration().get("tau_stretch", 0.0)
-    stretch = (r for r in out if owned and not r["reachable"] and not r["closed"] and odds.get(r["name"], 0.0) >= tau_s * best
+    stretch = (r for r in out if owned and not r["reachable"] and not r["closed"] and not any(n["kind"] == "augment" for n in r["needs"])
+               and odds.get(r["name"], 0.0) >= tau_s * best
                and (r["pivot"]["keep"] or r["pivot"]["opener"]))
     for r in sorted(stretch, key=lambda r: -odds.get(r["name"], 0.0)):
         if len(suggested) >= SUGGESTIONS_MIN:
             break
         card(r, SUGGESTIONS_MIN)
-    suggested.sort(key=order)          # then strongest first, realistic or stretch (marked on the card)
+    suggested.sort(key=lambda r: (not r["reachable"], order(r)))     # realistic lines first, then stretch, each strongest first
     res = {"comps": out, "suggested": [r["name"] for r in suggested], "your_board": {"strength": round(my_strength, 2) if my_strength is not None else None,
                                          "level": len(mine), "stronger_than_openers": pct,
                                          "win_chance": round(win, 3) if win is not None else None,

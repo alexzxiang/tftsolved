@@ -53,6 +53,10 @@ try:
     assert len(stored) == set17 and all(m["info"]["tft_set_number"] == 17 for m in stored)
     text = json.dumps(stored)
     assert "puuid" not in text and "riotIdGameName" not in text      # identities dropped
+    (tmp / "matches").mkdir()
+    shutil.copy(next((ROOT / "data/matches").glob("*.json")), tmp / "matches" / "full.json")
+    assert "puuid" not in json.dumps(list(read_matches(tmp)))       # postgame files are slimmed on read
+    shutil.rmtree(tmp / "matches")
     raw = sum(len(json.dumps(m)) for m in matches.values() if m["info"]["tft_set_number"] == 17)
     packed = sum(f.stat().st_size for f in c.out.glob("*.gz"))
     assert packed < raw / 8, (packed, raw)                            # slim + gzip

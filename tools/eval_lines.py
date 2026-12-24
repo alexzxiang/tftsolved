@@ -20,8 +20,11 @@ the other slots filled with units drawn from everyone's openers by how often the
     python3 -I tools/eval_lines.py comps        # is each comp a reasonable line? (flags)
     python3 -I tools/eval_lines.py carry        # carry among filler; artifacts and emblems alone
 """
+import functools
 import json
 import math
+import multiprocessing
+import os
 import random
 import sys
 from collections import Counter, defaultdict
@@ -36,6 +39,8 @@ from unlocks import load_set  # noqa: E402
 
 COVER = 0.9          # the realistic set keeps the source comp this often (conformal level)
 STRETCH_COVER = 0.99  # stretch lines (padding a short list) come from the wider set that keeps it this often
+SIZES = (4, 6, 99)   # conformal cut-off per board size (Mondrian): up to 4 units, 5-6, 7+; one global cut-off kept
+                     # small opener boards only 80% of the time (2026-11-28: 0.796 -> 0.883, set size 1.6 -> 2.2)
 OUT = ROOT / "data" / "models" / "odds_calibration.json"
 
 
@@ -53,13 +58,16 @@ def family(comps):
 
 
 def draw(rng, weights):
-    keys = list(weights)
+    keys = sorted(weights)         # not dict order: it follows the hash seed, so a seeded run wouldn't repeat
     return rng.choices(keys, weights=[weights[k] for k in keys])[0]
+
+
+WINDOW = {u["unit"] for u in load_set("TFTSet19")["unlocks"] if "window" in u["when"]}
 
 
 def sample(comps, generic, rng, kind=None):
     """(source comp, [units], 'opener' | 'late')."""
-    meta_comps = {c["name"]: c for c in comps if c.get("source") != "lolchess"}
+    meta_comps = {c["name"]: c for c in comps if c.get("source") not in ("lolchess", "tftflow")}
     c = meta_comps[draw(rng, {n: c.get("pick_rate") or 0.001 for n, c in meta_comps.items()})]
     kind = kind or ("opener" if c.get("early") and rng.random() < 0.55 else "late")
     if kind == "opener" and c.get("early"):
@@ -72,11 +80,48 @@ def sample(comps, generic, rng, kind=None):
         return c["name"], units, "opener"
     board = [b["unit"] for b in c.get("board") or []] or list(c["units"])
     units = rng.sample(board, rng.randint(min(3, len(board)), len(board)))
+    # a unit unlocked only in stage 2 (Seraphine) is on the board since then or never: a later board can't be missing her
+    units += [u for u in board if u in WINDOW and u not in units]
     if rng.random() < 0.5:
         u = draw(rng, generic)
         if u not in units:
             units.append(u)
     return c["name"], units, "late"
+
+
+WORKERS = max(1, min(8, (os.cpu_count() or 2) - 2))
+_FIT = {}            # fit()'s boards, set before the workers fork so they read it without pickling
+
+
+def find_all(static, inputs):
+    """L.find on many boards across cores, in order (the caches are warmed once, then shared by the fork)."""
+    L.find(static, inputs[0])
+    with multiprocessing.get_context("fork").Pool(WORKERS) as pool:
+        return pool.map(functools.partial(L.find, static), inputs, chunksize=4)
+
+
+def _scores(feats, floor, op, beta=0.0):
+    return [[sum(k ** beta * math.log(max(floor, op if o else 0.0, b)) for o, b, k in fc) for fc in f] for f in feats]
+
+
+def _post(prior, s, alpha):
+    lp = [p + alpha * x for p, x in zip(prior, s)]
+    top = max(lp)
+    e = [math.exp(x - top) for x in lp]
+    z = sum(e)
+    return [x / z for x in e]
+
+
+def _grid(params):
+    """The best alpha on the training boards for one (floor, opener, beta): (log-likelihood, floor, opener, alpha, beta)."""
+    d, (floor, op, beta) = _FIT, params
+    S = _scores(d["train"], floor, op, beta)
+    best = None
+    for alpha in (0.3, 0.5, 0.7, 1.0, 1.4, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0):
+        ll = sum(math.log(max(1e-12, sum(_post(d["prior"], s, alpha)[j] for j in m))) for s, m in zip(S, d["true"])) / len(S)
+        if best is None or ll > best[0]:
+            best = (ll, floor, op, alpha, beta)
+    return best
 
 
 def fit(n_train=4000, n_cal=2000, n_test=2000, seed=11):
@@ -94,59 +139,55 @@ def fit(n_train=4000, n_cal=2000, n_test=2000, seed=11):
     for i, n in enumerate(names):
         members[fam[n]].append(i)
 
-    def scores(floor, op, beta=0.0):
-        return [[sum(k ** beta * math.log(max(floor, op if o else 0.0, b)) for o, b, k in fc) for fc in f] for f in feats]
-
-    def post(S, alpha, i):
-        lp = [p + alpha * s for p, s in zip(prior, S[i])]
-        top = max(lp)
-        e = [math.exp(x - top) for x in lp]
-        z = sum(e)
-        return [x / z for x in e]
+    post = lambda S, alpha, i: _post(prior, S[i], alpha)                       # noqa: E731
 
     def loglik(S, alpha, rows):
         return sum(math.log(max(1e-12, sum(post(S, alpha, i)[j] for j in members[truth[i]]))) for i in rows) / len(rows)
-    train = range(n_train)
-    best = None
-    for floor in (0.05, 0.1, 0.2, 0.3, 0.4):
-        for op in (0.5, 0.7, 0.9):
-            for beta in (0.0, 0.25, 0.5, 0.75, 1.0, 1.5):
-                S = scores(floor, op, beta)
-                for alpha in (0.3, 0.5, 0.7, 1.0, 1.4, 2.0, 2.5, 3.0):
-                    ll = loglik(S, alpha, train)
-                    if best is None or ll > best[0]:
-                        best = (ll, floor, op, alpha, beta, S)
-    ll, floor, op, alpha, beta, S = best
+    _FIT.update(train=feats[:n_train], prior=prior, true=[members[t] for t in truth[:n_train]])
+    grid = [(f, o, b) for f in (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6) for o in (0.5, 0.7, 0.9) for b in (0.0, 0.25, 0.5, 0.75, 1.0, 1.5)]
+    with multiprocessing.get_context("fork").Pool(WORKERS) as pool:
+        ll, floor, op, alpha, beta = max(pool.map(_grid, grid, chunksize=1), key=lambda x: x[0])
+    S = _scores(feats, floor, op, beta)
     # split conformal: score = family odds / best odds on the calibration boards; tau = the (1 - COVER) quantile
     cal = range(n_train, n_train + n_cal)
     ratios = []
     for i in cal:
         p = post(S, alpha, i)
-        ratios.append(max(p[j] for j in members[truth[i]]) / max(p))
-    ratios.sort()
-    tau = ratios[max(0, math.floor((1 - COVER) * (len(ratios) + 1)) - 1)]
-    tau_s = ratios[max(0, math.floor((1 - STRETCH_COVER) * (len(ratios) + 1)) - 1)]
+        ratios.append(max(p[j] for j in members[truth[i]]) / max(p))       # in board order (zipped with cal below)
+    q = lambda rs, cover: sorted(rs)[max(0, math.floor((1 - cover) * (len(rs) + 1)) - 1)]
+    tau, tau_s = q(ratios, COVER), q(ratios, STRETCH_COVER)
+    bucket = lambda n: next(k for k in SIZES if n <= k)
+    # per size, the looser of the openers' and the later boards' cut-offs: pooled, small openers were kept only 80% of
+    # the time (2026-12-22) while later boards made up the average
+    down = lambda x, d: math.floor(x * 10 ** d) / 10 ** d     # never up: identical openers tie exactly at the cut-off  # noqa: E731
+    by_size = {k: down(min(q([r for i, r in zip(cal, ratios) if bucket(len(data[i][1])) == k and data[i][2] == kind], COVER)
+                            for kind in ("opener", "late")), 5) for k in SIZES}
     test = range(n_train + n_cal, len(data))
     hit1 = hit3 = cover = cover_s = 0
     size = defaultdict(list)
+    kind_cover = defaultdict(list)
     for i in test:
         p = post(S, alpha, i)
         order = sorted(range(len(p)), key=lambda j: -p[j])
         fams = list(dict.fromkeys(fam[names[j]] for j in order))
         hit1 += fams[0] == truth[i]
         hit3 += truth[i] in fams[:3]
-        top = max(p)
-        cover += max(p[j] for j in members[truth[i]]) >= tau * top
+        top, t = max(p), by_size[bucket(len(data[i][1]))]
+        hit = max(p[j] for j in members[truth[i]]) >= t * top
+        cover += hit
+        kind_cover[f"{data[i][2]} {'<=' + str(bucket(len(data[i][1]))) if bucket(len(data[i][1])) < 99 else '7+'}"].append(hit)
         cover_s += max(p[j] for j in members[truth[i]]) >= tau_s * top
-        size[min(len(data[i][1]), 9)].append(sum(x >= tau * top for x in p))
+        size[min(len(data[i][1]), 9)].append(sum(x >= t * top for x in p))
     n = len(test)
-    base = loglik(scores(L.ODDS_FLOOR, L.ODDS_OPENER), 1.0, test)
-    res = {"floor": floor, "opener": op, "alpha": alpha, "beta": beta, "tau": round(tau, 5), "cover": COVER,
-           "tau_stretch": round(tau_s, 6), "cover_stretch": STRETCH_COVER,
+    base = loglik(_scores(feats, L.ODDS_FLOOR, L.ODDS_OPENER), 1.0, test)
+    res = {"floor": floor, "opener": op, "alpha": alpha, "beta": beta, "tau": down(tau, 5), "cover": COVER,
+           "tau_by_size": {str(k): v for k, v in by_size.items()},
+           "tau_stretch": down(tau_s, 6), "cover_stretch": STRETCH_COVER,
            "test": {"boards": n, "loglik": round(loglik(S, alpha, test), 4), "loglik_before": round(base, 4),
                     "loglik_chance": round(math.log(1 / len(members)), 4),
                     "top1": round(hit1 / n, 3), "top3": round(hit3 / n, 3), "coverage": round(cover / n, 3),
                     "coverage_stretch": round(cover_s / n, 3),
+                    "coverage_by_kind_size": {k: round(sum(v) / len(v), 3) for k, v in sorted(kind_cover.items())},
                     "set_size_by_units": {k: round(sum(v) / len(v), 1) for k, v in sorted(size.items())}},
            "source": f"tools/eval_lines.py fit: {n_train} / {n_cal} / {n_test} boards sampled from MetaTFT openers and final "
                      f"boards (train / conformal calibration / test), seed {seed}"}
@@ -169,9 +210,9 @@ def evaluate(n=300, seed=5):
     best4 = {c["name"] for c in sorted(comps, key=lambda c: c["avg_place"])[:4]}
     out = defaultdict(list)
     sugg = Counter()
-    for _ in range(n):
-        src, units, kind = sample(comps, generic, rng)
-        res = L.find(static, {"units": [{"unit": u, "stars": 1} for u in units]})
+    ones = lambda units: {"units": [{"unit": u, "stars": 1} for u in units]}                 # noqa: E731
+    boards = [sample(comps, generic, rng) for _ in range(n)]
+    for (src, units, kind), res in zip(boards, find_all(static, [ones(u) for _, u, _ in boards])):
         real = [r["name"] for r in res["comps"] if r.get("reachable")]
         out[f"{kind}: source realistic"].append(any(fam[x] == fam[src] for x in real))
         shown = shown_lines(res)
@@ -179,15 +220,14 @@ def evaluate(n=300, seed=5):
         out[f"{kind}: realistic set size ({min(len(units), 9)} units)"].append(len(real))
         out["suggestions = the 4 best comps overall"].append(set(res["suggested"]) == best4)
         sugg.update(res["suggested"])
-    for k in (2, 4, 6, 8):
-        for _ in range(n // 8):
-            units = rng.sample(roster, k)
-            res = L.find(static, {"units": [{"unit": u, "stars": 1} for u in units]})
-            out[f"random {k} units: realistic set size"].append(sum(1 for r in res["comps"] if r.get("reachable")))
+    boards = [rng.sample(roster, k) for k in (2, 4, 6, 8) for _ in range(n // 8)]
+    for units, res in zip(boards, find_all(static, [ones(u) for u in boards])):
+        out[f"random {len(units)} units: realistic set size"].append(sum(1 for r in res["comps"] if r.get("reachable")))
     # components: the source comp's carry best-in-slot recipes (two items' worth) vs none, same board
     _, build = L.recipes()
     recipe = {v: list(k) * (2 if len(k) == 1 else 1) for k, v in build.items()}
     plans = {p["id"][4:]: p for p in L.pbe_plans(static)}
+    jobs = []
     for _ in range(n // 3):
         src, units, _ = sample(comps, generic, rng, kind="opener")
         p = plans.get(src)
@@ -195,8 +235,8 @@ def evaluate(n=300, seed=5):
         if not holders:
             continue
         parts = [x for i in p["items"][holders[0]][:2] for x in recipe.get(i, [])]
-        inp = {"units": [{"unit": u, "stars": 1} for u in units]}
-        b = L.find(static, dict(inp, items=parts))
+        jobs.append((src, dict(ones(units), items=parts)))
+    for (src, _), b in zip(jobs, find_all(static, [i for _, i in jobs])):
         g = {r["name"]: r["gains"]["items"] for r in b["comps"]}
         out["components: source's item gain, share of comps it beats or ties"].append(
             sum(g[src] >= v for v in g.values()) / len(g))
@@ -219,28 +259,32 @@ def carry_check(n=150, seed=9):
     rng = random.Random(seed)
     plans = {p["id"][4:]: p for p in L.pbe_plans(static)}
     roster = [u["name"] for u in static["units"] if u["cost"] <= 5]
-    meta_comps = [c for c in comps if c.get("source") != "lolchess" and (plans.get(c["name"]) or {}).get("items")]
+    meta_comps = [c for c in comps if c.get("source") not in ("lolchess", "tftflow") and (plans.get(c["name"]) or {}).get("items")]
     out = defaultdict(list)
+    jobs = []
     for _ in range(n):
         c = rng.choice(meta_comps)
         p = plans[c["name"]]
         carry = L.main_carry_first(c["name"], list(p["items"]))[0]
         filler = rng.sample([u for u in roster if u not in c["units"]], 4)
-        res = L.find(static, {"units": [{"unit": carry, "stars": 2, "items": p["items"][carry][:2]}] +
-                                       [{"unit": u, "stars": 1} for u in filler]})
+        jobs.append((c, carry, {"units": [{"unit": carry, "stars": 2, "items": p["items"][carry][:2]}] +
+                                         [{"unit": u, "stars": 1} for u in filler]}))
+    for (c, carry, _), res in zip(jobs, find_all(static, [i for *_, i in jobs])):
         out["carry among filler: source suggested"].append(any(fam[x] == fam[c["name"]] for x in shown_lines(res)))
         out["carry among filler: realistic set size"].append(sum(1 for r in res["comps"] if r.get("reachable")))
         out["carry among filler: first card carries it"].append(
             bool(res["suggested"]) and any(a["unit"] == carry for a in next(r for r in res["comps"] if r["name"] == res["suggested"][0])["anchors"]))
-    for a, d in L.meta.artifacts(static["set"]).items():
-        res = L.find(static, {"items": [a]})
+    arts, ems = L.meta.artifacts(static["set"]), L.catalog(static)["emblems"]
+    alone = dict(zip([*arts, *ems], find_all(static, [{"items": [x]} for x in [*arts, *ems]])))
+    for a, d in arts.items():
+        res = alone[a]
         by = {r["name"]: r for r in res["comps"]}
         out["artifact alone: suggests something"].append(bool(res["suggested"]))
         if res["suggested"]:
             out["artifact alone: every suggestion plays a usual holder"].append(all(set(d["holders"]) & set(by[x]["units"]) for x in res["suggested"]))
-    for e in L.catalog(static)["emblems"]:
+    for e in ems:
         t = e[:-len(" Emblem")]
-        res = L.find(static, {"items": [e]})
+        res = alone[e]
         by = {r["name"]: r for r in res["comps"]}
         runs = lambda x: t in L.trait_tiers(static, [{"unit": u, "stars": plans[x]["stars"].get(u, 1)} for u in by[x]["units"]])
         out["emblem alone: suggests something"].append(bool(res["suggested"]))

@@ -42,6 +42,8 @@ from review import SURVIVORS  # noqa: E402
 from unlocks import load_set, round_type, stage_key  # noqa: E402
 
 LAST_STAGE = 7      # game rule: the last stage a lobby normally reaches
+LOBBY = 8           # players per lobby
+OTHER = "(other boards)"   # the lobby's players on boards MetaTFT doesn't list (8 minus its comps' pick rates)
 ANCHOR_ITERS = 5    # fixed-point passes anchoring the curves to MetaTFT (the lobby moves with the offsets)
 GH5 = ((-2.020182870456086, 0.011257411327720698), (-0.9585724646138185, 0.2220759220056126), (0.0, 0.5333333333333333),
        (0.9585724646138185, 0.2220759220056126), (2.020182870456086, 0.011257411327720698))   # Gauss-Hermite, N(0, 1)
@@ -101,7 +103,7 @@ def curves(set_name):
     out, w, roll = {}, {}, {}
     for c in pbe_comps(static):
         det = dets.get(c["name"]) or {}
-        if c.get("source") == "lolchess" or not c.get("levelling"):
+        if c.get("source") in ("lolchess", "tftflow") or not c.get("levelling"):
             continue
         rr = [x for x in det.get("levelling") or [] if x[1] and x[2] is not None]
         roll[c["name"]] = max(rr, key=lambda x: x[2])[1] if rr else None
@@ -114,6 +116,11 @@ def curves(set_name):
             items = prof[max(known, key=_rnd)]["items"] if known else power.PAR[min(max(lv, 3), 10)][1]
             zs.append(power.count_z(static, board, items, model))
         out[c["name"]], w[c["name"]] = zs, c.get("pick_rate") or 0.01
+    rest = LOBBY - sum(w.values())
+    if rest > 0 and out:          # unlisted boards: the pick-weighted mean curve, offset to their implied place
+        tot = sum(w.values())
+        out[OTHER] = [sum(w[n] * out[n][i] for n in w) / tot for i in range(len(rounds()))]
+        w[OTHER], roll[OTHER] = rest, None
     return out, w, roll
 
 
@@ -186,6 +193,8 @@ def anchor(set_name, sigma, iters=ANCHOR_ITERS):
     cv0, w, _ = curves(set_name)
     dmg = loss_hp(set_name)
     target = {c["name"]: c["avg_place"] for c in pbe_comps(load_set(set_name)) if c["name"] in cv0}
+    if OTHER in cv0:              # places average 4.5 over a lobby: the unlisted boards take what the listed ones leave
+        target[OTHER] = (LOBBY * (LOBBY + 1) / 2 - sum(w[n] * target[n] for n in target)) / w[OTHER]
     b = dict.fromkeys(cv0, 0.0)
     for _ in range(iters):
         cv = {c: [z + b[c] for z in zs] for c, zs in cv0.items()}

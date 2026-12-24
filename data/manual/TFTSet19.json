@@ -4,9 +4,9 @@
  "_sources": {
   "units": "docs/02-set19-data.md roster; Rakan's traits from TFTips",
   "traits": "TFTips set19/traits, PBE 2026-11-18. True Damage breakpoints [3, 5] from Blitz PBE data (audit 2026-11-20); kind (origin/class/unique) from TFTips' Origins/Classes/Unique grouping",
-  "unlocks": "All 36 conditions agree between TFTips set19/champs and tactics.tools set-update (PBE, checked 2026-11-18); Nasus/Renata/Galio/Syndra from tactics.tools only.; 2026-11-19: Nasus, Renata Glasc, Galio, Syndra treated as normal units on current PBE: seen in shops at levels 4-5 in stage 2 of a recorded VOD (Galio below his level-7 gate), and TFTips lists no condition for exactly these four. Reverse if Riot restores them.; 2026-11-20: Akali (True Damage) bling 375 -> 350 and Janna interest 20 -> 25 per Mobalytics' unlock guide (newest source; docs/knowledge/set19_meta.md section 6)",
-  "shop_odds_by_level": "ASSUMED: copied from Set 18 game data until 19.1 notes; 7-cost odds unknown",
-  "pool": "ASSUMED: Set 18 sizes; 7-costs 9 per Riot's Set 16 rule for units above 5 gold"
+  "unlocks": "All 36 conditions agree between TFTips set19/champs and tactics.tools set-update (PBE, checked 2026-11-18); Nasus/Renata/Galio/Syndra from tactics.tools only.; 2026-11-19: Nasus, Renata Glasc, Galio, Syndra treated as normal units on current PBE: seen in shops at levels 4-5 in stage 2 of a recorded VOD (Galio below his level-7 gate), and TFTips lists no condition for exactly these four. Reverse if Riot restores them.; 2026-11-20: Akali (True Damage) bling 375 -> 350 and Janna interest 20 -> 25 per Mobalytics' unlock guide (newest source; docs/knowledge/set19_meta.md section 6); 2026-12-22, patch 19.2b: all 32 re-read against the live in-game text (MetaTFT unit pages and tftflow's unlock guide agree). Changed: Akali (True Damage) 350 -> 320 bling, Thresh 300 -> 275 s, Mordekaiser 10 -> 9, Yasuo 7 -> 6, Sona 15 -> 20, Smeech 8 -> 9 traits, Vayne 3 Rock combats -> 5 star levels of Rock or Trickshot",
+  "shop_odds_by_level": "Checked 2026-12-22 (patch 19.2) against two published tables (MetaTFT, tftflow), which agree on every level; level 7 is 16/30/43/10/1, not Set 18's 19/30/40/10/1. 7-cost odds unknown",
+  "pool": "Checked 2026-12-22 (patch 19.2, tftflow's table): 30 / 25 / 18 / 10 / 9, and 9 for 7-costs"
  },
  "shop_odds_by_level": [
   [
@@ -52,9 +52,9 @@
    0.0
   ],
   [
-   0.19,
+   0.16,
    0.3,
-   0.4,
+   0.43,
    0.1,
    0.01
   ],
@@ -1772,7 +1772,7 @@
    "when": {
     "counter": {
      "name": "captivated_seconds",
-     "n": 300,
+     "n": 275,
      "requires_trait": "Classical"
     }
    }
@@ -1781,10 +1781,12 @@
    "unit": "Vayne",
    "min_level": 7,
    "when": {
-    "counter": {
-     "name": "rock_combats",
-     "n": 3,
-     "requires_trait": "Rock"
+    "board_stars": {
+     "traits": [
+      "Rock",
+      "Trickshot"
+     ],
+     "n": 5
     }
    }
   },
@@ -1808,7 +1810,7 @@
       "True Damage",
       "Slayer"
      ],
-     "n": 7
+     "n": 6
     }
    }
   },
@@ -1846,7 +1848,7 @@
    "when": {
     "counter": {
      "name": "bling",
-     "n": 350
+     "n": 320
     }
    },
    "excludes": [
@@ -1907,7 +1909,7 @@
      "traits": [
       "Pentakill"
      ],
-     "n": 10
+     "n": 9
     }
    }
   },
@@ -1982,7 +1984,7 @@
    "min_level": 9,
    "when": {
     "traits_active": {
-     "n": 8,
+     "n": 9,
      "non_unique": true
     }
    }
@@ -1993,7 +1995,7 @@
    "when": {
     "counter": {
      "name": "collab_inspires",
-     "n": 15,
+     "n": 20,
      "requires_trait": "Collab"
     }
    }

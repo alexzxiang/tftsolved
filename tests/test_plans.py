@@ -43,9 +43,12 @@ assert hyper["upper_bound"] and "Teemo" in hyper["unknown"]                     
 log = [dict(penta, stage="3-2", level=6, traits=[{"name": "Pentakill", "count": 3, "active": True}]), penta]
 notes = [m for st, k, m in review(S, log) if k == "PLAN"]
 # (an opener can lead to several lines: MetaTFT's Rock Vayne players open Olaf/Karthus/Swain too)
+# review ranks reachable plans by expected place, so it may name a stronger line this opener also leads to (in the
+# 2026-12-22 data, Swiftstriker Kayle at 4.23 over Pentakill Mordekaiser at 4.24): a plan the board fits, unlocks explained
+top = {p["id"] for st in log for p, f in match(S, st, list(plans.values())) if f >= 0.5}       # at either checkpoint
+assert notes and all(any(t in n for t in top) and "its unlocks" in n for n in notes), (notes, top)
 penta_notes = [n for n in notes if "Pentakill" in n and "Mordekaiser" in n]
-assert penta_notes, notes
-assert any("star levels of Pentakill" in n for n in penta_notes), notes   # fielded Pentakill units, owned at 2 stars
+assert all("star levels of Pentakill" in n for n in penta_notes), notes   # fielded Pentakill units, owned at 2 stars
 print(*notes, sep="\n")
 # With MetaTFT PBE averages saved (private file), real comps join as plans with placement data
 pbe = [p for p in plans.values() if p["source"].startswith("MetaTFT")]

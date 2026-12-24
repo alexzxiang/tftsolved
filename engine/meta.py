@@ -1,9 +1,10 @@
-"""MetaTFT Set 19 PBE data (private, gitignored files read from the public pages), joined onto the roster.
+"""MetaTFT Set 19 data (private, gitignored files read from the public pages), joined onto the roster.
 
     units(set)      {unit: {role, damage, kind, cost, traits, items: {item: place change}, item_play, builds, stars}}
     traits(set)     {(trait, count): avg place of final boards with that trait level}
     artifacts(set)  {artifact: {change, holders: {unit: place change}}}
     augments(set)   {augment: {tier, category, also, summary, expert, types}}: our catalog + MetaTFT's expert tiers
+    ranks(set)      {"diamond" / "master": {comp: {avg_place, pick_rate, win_rate}}}: the comps page at that rank and up
     variants(set)   {comp: {level: [(units, avg place)]}}: the comp's boards by final level, +1 units included
 
 Place changes are MetaTFT's estimates (negative = better); all are final-board stats, so survivorship-biased:
@@ -11,6 +12,7 @@ read them as "what strong boards carry", not as causal effects. Empty dicts when
 """
 import functools
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,6 +26,12 @@ def _load(set_name, kind):
     return json.loads(f.read_text()) if f.exists() else None
 
 
+def asof(set_name="TFTSet19"):
+    """What the comp averages were read from ("ranked, patch 19.2b, ...") and when; the page shows both."""
+    d = _load(set_name, "pbe") or {}
+    return {"page": d.get("_page", ""), "read": d.get("_read", "")}
+
+
 @functools.lru_cache(maxsize=None)
 def units(set_name="TFTSet19"):
     d = _load(set_name, "units")
@@ -31,10 +39,11 @@ def units(set_name="TFTSet19"):
     for u in (d or {}).get("units", []):
         name = API_NAMES.get(u["api"], u["name"])
         damage, _, kind = u["role"].partition(" ")
-        # MetaTFT lists a doubled item as "2nd Gargoyle Stoneplate": the same item, so it isn't a separate best-in-slot
-        names = {t["item"] for t in u["top_items"]}
-        top = [dict(t, item=t["item"][4:]) if t["item"].startswith("2nd ") else t for t in u["top_items"]
-               if not (t["item"].startswith("2nd ") and t["item"][4:] in names)]
+        # MetaTFT lists a doubled item as "2nd Gargoyle Stoneplate" (or "3rd"): the same item, so it isn't a separate
+        # best-in-slot; the plain row is kept, else the first
+        plain = lambda t: re.sub(r"^(2nd|3rd) ", "", t["item"])                  # noqa: E731
+        top = list({plain(t): dict(t, item=plain(t)) for t in sorted(u["top_items"], key=lambda t: t["item"] == plain(t))}.values())
+        top.sort(key=lambda t: next(i for i, x in enumerate(u["top_items"]) if plain(x) == t["item"]))
         items = {t["item"]: t["place_change"] for t in top}
         out[name] = {"role": u["role"], "damage": damage, "kind": kind, "cost": u["cost"], "traits": u["traits"],
                      "items": items, "item_play": {t["item"]: t["play_rate"] for t in top}, "builds": u["builds"], "stars": {s["stars"]: s for s in u["stars"]},
@@ -72,11 +81,16 @@ def augments(set_name="TFTSet19"):
     return out
 
 
-def _unit_name(n, comp=""):
+def unit_name(n, comp=""):
     n = n.split(" (")[0] if "(" in n and not n.startswith("Akali") else n       # "Seraphine (SeraphineSuperstar19)"
     if n == "Akali":
         return "Akali (True Damage)" if "True Damage" in comp else "Akali (K/DA)"
     return {"Nunu": "Nunu & Willump"}.get(n, n)
+
+
+@functools.lru_cache(maxsize=None)
+def ranks(set_name="TFTSet19"):
+    return {k: v["comps"] for k, v in ((_load(set_name, "ranks") or {}).get("ranks") or {}).items()}
 
 
 @functools.lru_cache(maxsize=None)
@@ -89,7 +103,7 @@ def details(set_name="TFTSet19"):
     items = {i.lower(): i for i in _item_names()}
     out = {}
     for c, x in d.get("comps", {}).items():
-        fix = lambda u: _unit_name(u, c)                                      # noqa: E731
+        fix = lambda u: unit_name(u, c)                                      # noqa: E731
         out[c] = dict(x, levels={int(k): [([fix(u) for u in us], a) for us, a in v] for k, v in (x.get("levels") or {}).items()},
                       positions=[(fix(u), h) for u, h in x.get("positions") or []],
                       units=[(fix(u), a, p) for u, a, p in x.get("units") or []],

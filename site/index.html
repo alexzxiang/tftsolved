@@ -77,12 +77,12 @@
 
   <section id="decides" aria-labelledby="decides-h">
     <h2 id="decides-h">How it decides</h2>
-    <p class="section-intro">Four questions, answered in order for every one of the 57 comps it knows.</p>
+    <p class="section-intro">Four questions, answered in order for every one of the 61 comps it knows.</p>
     <ol class="steps">
       <li>
         <h3>Where can this board go?</h3>
-        <p>A naive Bayes model reads your units against every comp's openers and final boards. Split-conformal prediction turns its odds into a short realistic set, so a full board isn't told that every comp is open.</p>
-        <p class="evidence">Keeps the true line 88.7% of the time at a 90% target, on 2,000 held-out boards.</p>
+        <p>A naive Bayes model reads your units against every comp's openers and final boards. Split-conformal prediction, calibrated separately for each board size, turns its odds into a short realistic set: a small early board keeps two or three lines open, and a full board narrows to the one it is building.</p>
+        <p class="evidence">Keeps the true line 93.7% of the time at a 90% target, on 2,000 held-out boards. Small openers are the hardest case, at 84.2%.</p>
       </li>
       <li>
         <h3>What is each line worth to you?</h3>
@@ -97,7 +97,7 @@
       <li>
         <h3>Can you survive until it pays?</h3>
         <p>An absorbing Markov chain over round and HP, solved exactly, follows each line's power curve to the round it comes online. In a post-game review it shows which lines the HP you had could have reached.</p>
-        <p class="evidence">Game-to-game spread fitted to 19,647 Set 18 knockouts; every comp anchored to its meta average within 0.023 places.</p>
+        <p class="evidence">Game-to-game spread fitted to 19,647 Set 18 knockouts. Every comp is anchored to its meta average to within a thousandth of a place, once the boards no stats site lists play as a lobby member of their own.</p>
       </li>
     </ol>
   </section>
@@ -106,11 +106,11 @@
     <h2 id="methods-h">Methods</h2>
     <dl class="spec">
       <div class="row"><dt>Lanchester fight model, logistic regression</dt><dd>Board strength and the chance to win a round</dd><dd class="evidence">Damage exponent, scale and unit, item and trait weights by maximum likelihood on 2,807 final fights</dd></div>
-      <div class="row"><dt>Absorbing Markov chain with a per-game random effect</dt><dd>What your HP can survive into, integrated by Gauss–Hermite quadrature</dd><dd class="evidence">σ = 1.25 by multinomial maximum likelihood on 19,647 knockouts; anchors solved as a fixed point</dd></div>
-      <div class="row"><dt>Naive Bayes with split-conformal prediction</dt><dd>Which lines are realistic for the units you hold</dd><dd class="evidence">90% and 99% sets; 88.7% and 99.1% coverage on held-out boards</dd></div>
-      <div class="row"><dt>Plackett–Luce ranking with cross-set transfer</dt><dd>Unit, trait and item weights for a set with no ranked games yet</dd><dd class="evidence">Set 18 weights carried over; ridge fine-tune chosen by 5-fold cross-validation over whole comps</dd></div>
+      <div class="row"><dt>Absorbing Markov chain with a per-game random effect</dt><dd>What your HP can survive into, integrated by Gauss–Hermite quadrature</dd><dd class="evidence">σ = 1.0 by multinomial maximum likelihood on 19,647 knockouts; anchors solved as a fixed point</dd></div>
+      <div class="row"><dt>Naive Bayes with Mondrian split-conformal prediction</dt><dd>Which lines are realistic for the units you hold</dd><dd class="evidence">A 90% cut-off for each board size (up to 4 units, 5–6, 7+) and a 99% set; 93.7% and 99.6% coverage on held-out boards</dd></div>
+      <div class="row"><dt>Plackett–Luce ranking with cross-set transfer</dt><dd>Unit, trait and item weights for a new set, before I have its match data</dd><dd class="evidence">Set 18 weights carried over; a ridge fine-tune, chosen by 5-fold cross-validation over whole comps, cut held-out error from 0.744 to 0.687 places</dd></div>
       <div class="row"><dt>Least squares with a lobby-level bootstrap</dt><dd>What items, artifacts, radiants and emblems are worth</dd><dd class="evidence">22,784 boards; a 95% interval on every effect</dd></div>
-      <div class="row"><dt>Empirical Bayes shrinkage</dt><dd>Comps seen on only one stats site</dd><dd class="evidence">Keeps 61% of a comp's gap from the mean, set by measured variance</dd></div>
+      <div class="row"><dt>Empirical Bayes shrinkage</dt><dd>Comps seen on only one stats site</dd><dd class="evidence">Kept 61% of a comp's gap from the mean in the pre-season data, set by measured variance</dd></div>
       <div class="row"><dt>Provenance audit</dt><dd>Every number that moves a prediction is measured or derived from a measurement</dd><dd class="evidence">Enforced by the test suite</dd></div>
     </dl>
   </section>
@@ -122,6 +122,8 @@
       <li><p class="was"><span class="vh">I assumed: </span>Best-in-slot items matter most on the main carry.</p><p class="is"><span class="vh">The data: </span>Per item, they mattered no more there than on a second carry. Main carries almost always end with good items; second carries get the leftovers.</p></li>
       <li><p class="was"><span class="vh">I assumed: </span>Players knocked out in the same round are a fair comparison of their boards.</p><p class="is"><span class="vh">The data: </span>Their order follows HP, not a fight between them, and that label halved every weight. The last fight of a lobby, first place against second, is the clean one.</p></li>
       <li><p class="was"><span class="vh">I assumed: </span>A fine-tune that improves held-out error is safe to apply.</p><p class="is"><span class="vh">The data: </span>It divided by a nearly flat slope and inflated trait weights tenfold. A unit whose boards averaged 7.4th was scored as strongly good.</p></li>
+      <li><p class="was"><span class="vh">I assumed: </span>A comp's final board could tell me how strong it is, even when no stats site lists it.</p><p class="is"><span class="vh">The data: </span>Left out one at a time, a final board's score predicts its comp's average place barely better than the overall mean: 0.390 places of error against 0.416, across 53 comps, a gap small enough to be noise. An unlisted comp now gets the mean and says it is unmeasured.</p></li>
+      <li><p class="was"><span class="vh">I assumed: </span>Every artifact deserves its own value. No player treats Gold Collector like Forbidden Idol.</p><p class="is"><span class="vh">The data: </span>Within Set 18 they do differ, by 0.22 places, and the differences hold across halves of the data. But Set 18's values didn't carry over to a stats site's Set 19 estimates (r&nbsp;=&nbsp;−0.16 across 16 artifacts, no different from zero), so every artifact keeps the one value that transfers: 0.26 places on its usual holder.</p></li>
       <li><p class="was"><span class="vh">I assumed: </span>Placement data would show that low HP punishes fast-9 lines.</p><p class="is"><span class="vh">The data: </span>Players choose fast 9 when they're healthy, so the histograms can't show it. The answer had to come from a model of the mechanism.</p></li>
     </ul>
     <p class="maxim">A number I can't trace is just a confident guess.</p>
@@ -132,12 +134,13 @@
     <table class="checks">
       <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
       <tbody>
-        <tr><td>A late board's own comp is among the suggestions</td><td>149 of 149</td></tr>
-        <tr><td>An opener's own comp is among the suggestions</td><td>83%</td></tr>
-        <tr><td>An itemised carry among four random units leads to its comp</td><td>150 of 150</td></tr>
+        <tr><td>A late board's own comp is among the suggestions</td><td>99%</td></tr>
+        <tr><td>An opener's own comp is among the suggestions</td><td>92%</td></tr>
+        <tr><td>An itemised carry among four random units leads to its comp</td><td>97%</td></tr>
+        <tr><td>&hellip; and the first suggestion is built around that carry</td><td>150 of 150</td></tr>
         <tr><td>Every artifact alone suggests only comps that play its usual holders</td><td>32 of 32</td></tr>
         <tr><td>Every emblem alone suggests only comps that run its trait</td><td>26 of 26</td></tr>
-        <tr><td>Test files, including the provenance audit and pro-intuition scenarios</td><td>28</td></tr>
+        <tr><td>Test files, including the provenance audit and pro-intuition scenarios</td><td>31</td></tr>
       </tbody>
     </table>
   </section>
@@ -146,7 +149,7 @@
     <h2 id="rules-h">Built within the rules</h2>
     <div class="prose">
       <p>Riot's policies forbid tools that make suggestions from a player's live game state, so TFTSolved is a planning and post-game review tool: manual input only, no overlay, nothing that reads the game client, and no tracking of opponents.</p>
-      <p>Its Set 19 meta statistics come from MetaTFT and lolchess, whose terms keep that data private, so it stays on my machine; neither this page nor the public code contains it. The next version runs on its own data: a Riot API crawl of ranked Set 19 games once the set goes live.</p>
+      <p>Its Set 19 meta statistics come from MetaTFT, whose terms keep that data private, so neither this page nor the public code contains it. Now that Set 19 is live, the next version runs on its own data: a Riot API crawl of ranked Set 19 games.</p>
     </div>
     <p class="close">A lone three-star Ziggs now beats a typical single unit 94 percent of the time, and every point of that number has a source.</p>
   </section>

@@ -20,6 +20,9 @@
 /tools/augment_archive.js
 /tools/expert_letter_check.js
 /tools/import_lolchess.py
+/tools/import_tftflow.py
+/tools/import_metatft.py
+/tests/test_tftflow.py
 /tools/build_playbook.py
 /tools/playbook_review.py
 /tests/test_playbook.py

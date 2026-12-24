@@ -22,8 +22,8 @@ from unlocks import load_set  # noqa: E402
 PAGE = (Path(__file__).resolve().parent / "line_finder.html")
 
 
-def main():
-    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8766
+def make_handler():
+    """The request handler, with the set, catalog and icon index loaded (tools/line_finder.py serves it locally)."""
     static = load_set("TFTSet19")
     cat = linefinder.catalog(static)
     catalog = json.dumps(cat).encode()
@@ -66,9 +66,14 @@ def main():
                 import traceback
                 traceback.print_exc()
                 self.send(json.dumps({"error": f"internal error: {type(e).__name__}"}).encode(), code=500)
+    return Handler
 
+
+def main():
+    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8766
+    handler = make_handler()
     print(f"open http://127.0.0.1:{port}  (Ctrl-C to stop)")
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", port), handler).serve_forever()
 
 
 if __name__ == "__main__":

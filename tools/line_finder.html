@@ -192,6 +192,9 @@ button.trait:hover,button.trait.open{background:#161c28}
 .bunits{display:flex;flex-wrap:wrap;gap:3px}
 .bnote{font-size:12px;color:var(--dim);text-align:right;min-width:62px}
 .gain{color:var(--good)}.loss{color:var(--bad)}
+.needs{color:#f08a7e}
+.guide .econ{margin:6px 0 0;padding-left:0;list-style:none;display:grid;gap:4px}.guide .econ li{display:grid;grid-template-columns:44px 1fr;gap:8px;font-size:12px;color:var(--dim)}.guide .econ b{color:var(--ink)}
+.guide .op{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}.guide .slot{font-size:11px;padding:2px 7px;border-radius:999px;background:#1c2230;color:var(--dim)}
 .rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px}
 .rule{background:#1a2030;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 .rule.own{border-color:#3d5a8a}
@@ -209,7 +212,7 @@ footer{color:var(--dim);font-size:12px;padding:14px 24px;border-top:1px solid va
 @media (max-width:1100px){.topbar{grid-template-columns:1fr}.cols3{grid-template-columns:1fr}.stagebody{grid-template-columns:1fr}}
 @media (max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
 </style></head><body>
-<header><h1>Team builder</h1><span class="meta">Set 19 PBE · drag units onto the board, drop items on them, pick augments. Static reference, manual input only.</span>
+<header><h1>Team builder</h1><span class="meta"><span id="asof">Set 19</span> · drag units onto the board, drop items on them, pick augments. Static reference, manual input only.</span>
 <button class="btn" id="clear">Clear</button></header>
 <div class="topbar">
   <section class="card" aria-label="Augments"><h2>Augments</h2><div class="augs" id="augs"></div></section>
@@ -218,6 +221,7 @@ footer{color:var(--dim);font-size:12px;padding:14px 24px;border-top:1px solid va
     <div class="row toggles" id="styles"><button class="btn" data-v="reroll">Reroll</button><button class="btn" data-v="fast8">Fast 8</button><button class="btn" data-v="fast9">Fast 9</button>
       <select id="damage" aria-label="Carry damage"><option value="">Any carry</option><option value="AD">AD carry</option><option value="AP">AP carry</option></select>
       <select id="minTier" aria-label="Minimum tier"><option value="">Any tier</option><option>OP</option><option>S+</option><option>S</option><option>A</option><option>B</option></select>
+      <select id="rank" aria-label="Averages from which rank" title="Whose games the average places come from"><option value="">Platinum+ averages</option><option value="diamond">Diamond+ averages</option><option value="master">Master+ averages</option></select>
       <select id="sort" aria-label="Sort"><option value="tier">Tier, then where your board leads</option><option value="odds">Where my units lead</option><option value="lp">Expected LP</option><option value="top4">Top 4 chance</option><option value="place">Strongest</option></select></div>
     <div class="row" id="musts"><span class="note">Shift-click a champion to require it, alt-click to exclude it.</span></div>
   </section>
@@ -250,7 +254,7 @@ footer{color:var(--dim);font-size:12px;padding:14px 24px;border-top:1px solid va
     <select id="acat" aria-label="Augment category"><option value="">All kinds</option></select><button class="btn" id="aclose">Close</button></div>
   <div class="agrid" id="agrid"></div>
 </dialog>
-<footer>Expected place: MetaTFT PBE average (and lolchess variants, rescaled), moved only by measured effects: items and artifacts (22,784 Set 18 boards), augments by kind, round and fit (40,344 Master+ games), and your board's early strength (MetaTFT openers). Conditions and expert letters are shown, not weighted. Art: each champion's latest TFT set (Set 19 skins differ). Everything stays on this machine.</footer>
+<footer>Expected place: MetaTFT average (tftflow guide lines on a MetaTFT board use its stats; ones MetaTFT doesn't list are marked unmeasured), moved only by measured effects: items and artifacts (22,784 Set 18 boards), augments by kind, round and fit (40,344 Master+ games), and your board's early strength (MetaTFT openers). Conditions and expert letters are shown, not weighted. Art: each champion's latest TFT set (Set 19 skins differ). Everything stays on this machine.</footer>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
@@ -270,7 +274,7 @@ const COST = c => `var(--c${[1, 2, 3, 4, 5, 7].includes(c) ? c : 1})`;
 const TIERC = {silver: "var(--silver)", gold: "var(--gold)", prismatic: "#c9a2ff"};
 const ROWS = 4, COLS = 7, BENCH = 9;
 let CAT, UNIT = {}, TRAIT = {}, KIND = {}, COMBINE = {}, LAST = null;
-const blank = () => ({board: {}, bench: Array(BENCH).fill(null), held: [], augments: [], styles: [], damage: "", minTier: "", sort: "tier",
+const blank = () => ({board: {}, bench: Array(BENCH).fill(null), held: [], augments: [], styles: [], damage: "", minTier: "", rank: "", sort: "tier",
   showAll: false, must: [], excl: [], tab: "units", cost: 0, itemKind: "completed", open: null, sel: null, stage: "", lineTab: {}, hp: ""});
 const loadState = () => { try { return JSON.parse(localStorage.getItem("tb_state")) || {}; } catch (e) { return {}; } };   // a damaged save starts blank
 let S = Object.assign(blank(), loadState());
@@ -280,9 +284,9 @@ const save = () => localStorage.setItem("tb_state", JSON.stringify(S));
 
 function icon(kind, name, cls) {
   const p = CAT.icons[kind] && CAT.icons[kind][name];
-  if (p) return el("img", {class: "ic " + (cls || ""), src: "/icons/" + p, alt: name, draggable: "false", loading: "lazy"});
+  if (p) return el("img", {class: "ic " + (cls || ""), src: "icons/" + p, alt: name, draggable: "false", loading: "lazy"});
   const tp = kind === "items" && name.endsWith(" Emblem") && CAT.icons.traits && CAT.icons.traits[name.slice(0, -7)];
-  if (tp) return el("span", {class: "ic embl " + (cls || ""), role: "img", "aria-label": name, title: name}, el("img", {src: "/icons/" + tp, alt: "", draggable: "false"}));
+  if (tp) return el("span", {class: "ic embl " + (cls || ""), role: "img", "aria-label": name, title: name}, el("img", {src: "icons/" + tp, alt: "", draggable: "false"}));
   const ini = name.replace(/ Emblem$/, "").split(/[\s/&'-]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
   return el("span", {class: "ic fb " + (cls || ""), role: "img", "aria-label": name, title: name}, ini);
 }
@@ -290,7 +294,7 @@ function icon(kind, name, cls) {
 function traitHex(t, style, label) {
   const p = CAT.icons.traits && CAT.icons.traits[t];
   return el("span", {class: "tbadge " + style, role: label ? "img" : null, "aria-label": label || null, "aria-hidden": label ? null : "true"},
-    p ? el("img", {src: "/icons/" + p, alt: "", draggable: "false"}) : t.split(/[\s/&-]+/).map(w => w[0]).join("").slice(0, 2));
+    p ? el("img", {src: "icons/" + p, alt: "", draggable: "false"}) : t.split(/[\s/&-]+/).map(w => w[0]).join("").slice(0, 2));
 }
 // ---- board state ----
 const get = (z, i) => z === "board" ? S.board[i] || null : S.bench[i];
@@ -526,8 +530,8 @@ function units() {
   return out;
 }
 async function run() {
-  const filters = {styles: S.styles, damage: S.damage || undefined, min_tier: S.minTier || undefined, sort: S.sort, must_units: S.must, exclude_units: S.excl};
-  const res = await fetch("/api/find", {method: "POST", headers: {"Content-Type": "application/json"},
+  const filters = {styles: S.styles, damage: S.damage || undefined, min_tier: S.minTier || undefined, sort: S.sort, rank: S.rank || undefined, must_units: S.must, exclude_units: S.excl};
+  const res = await fetch("api/find", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({units: units(), items: S.held, augments: S.augments, filters, stage: S.stage || undefined, hp: S.hp ? +S.hp : undefined})})
     .then(r => r.json()).catch(() => ({error: "the line finder server didn't answer (is tools/line_finder.py running?)"}));
   if (res.error) { fill($("#summary"), "Error: " + res.error); return; }
@@ -572,6 +576,7 @@ function strengthParts(v) {
   return el("div", {class: "parts"}, chip("Units & stars", v.parts.units, ""),
     chip("Items", v.parts.items, ` · ${v.items} vs ~${Math.round(v.typical_items)} typical`), chip("Traits", v.parts.traits, ""));
 }
+const needsNote = c => (c.needs || []).length ? ` · needs ${c.needs.map(n => n.name).join(", ")}` : "";
 const styleLabel = c => c.style.startsWith("lvl") ? "Reroll " + c.style.slice(4) : c.style;
 const tcls = t => "t-" + t.replace("+", "plus");
 function compCard(c) {
@@ -579,7 +584,7 @@ function compCard(c) {
   const items = (c.endgame.find(b => b.unit === carry) || {}).items || [];
   const open = S.open === c.name;
   return el("button", {class: "ccard" + (open ? " open" : ""), style: `--cc:${COST(UNIT[carry] && UNIT[carry].cost)}`, "aria-expanded": open ? "true" : "false",
-    title: `${c.name}: avg place ${c.avg_place.toFixed(2)} → ${c.adjusted_place.toFixed(2)}${c.uses.length ? "\nUses " + c.uses.join(", ") : ""}`,
+    title: `${c.name}: avg place ${c.avg_place.toFixed(2)} → ${c.adjusted_place.toFixed(2)}${c.uses.length ? "\nUses " + c.uses.join(", ") : ""}${needsNote(c) ? "\n" + needsNote(c).slice(3) : ""}${c.place_basis ? "\nPlace: " + c.place_basis : ""}`,
     onclick: () => { S.open = open ? null : c.name; save(); drawLines(LAST); if (!open) setTimeout(() => $("#detail") && $("#detail").scrollIntoView({behavior: "smooth", block: "nearest"}), 0); }},
     el("span", {class: "cart"}, carry ? icon("units", carry) : null), el("span", {class: "cstyle"}, styleLabel(c)),
     (() => { const pv = c.pivot || {keep: [], opener: [], tempo: []}, n = pv.keep.length + pv.opener.length, all = n + pv.tempo.length;
@@ -603,7 +608,7 @@ function sugCard(c) {
     el("span", {}, el("div", {}, el("span", {class: "tagt " + tcls(c.tier)}, c.tier), el("span", {class: "nm"}, c.name)),
       el("div", {class: "note"}, `${styleLabel(c)} · expected ${c.adjusted_place.toFixed(2)}` + (c.pivot_cost && LAST && LAST.your_board.level ? ` · ~${c.pivot_cost.gold}g to finish` : "")
         + ((c.availability || []).some(a => a.status === "ready") ? ` · ${c.availability.filter(a => a.status === "ready").map(a => a.unit).join(", ")} unlock ready` : "")
-        + (c.reachable ? "" : " · stretch: few boards like yours end here")
+        + needsNote(c) + (c.reachable ? "" : (c.needs || []).some(n => n.kind === "augment") ? "" : " · stretch: few boards like yours end here")
         + ((c.anchors || []).length ? ` · builds around your ${c.anchors.map(a => `${a.stars}★ ${a.unit}`).join(", ")}` : "")
         + (c.tempo_note && c.tempo_note.online ? (c.tempo_note.survive == null ? ` · rolled by ${c.tempo_note.online}` : ` · rolls ${c.tempo_note.online}: you get there ${pct(c.tempo_note.survive)}`) : "")),
       el("div", {class: "row", style: "margin-top:4px"},
@@ -658,6 +663,13 @@ function hexboard(units, have) {
         u ? [el("div", {class: "face", style: have.includes(u.unit) ? "box-shadow:inset 0 0 0 3px var(--good)" : null}, icon("units", u.unit, "portrait")),
           el("div", {class: "stars s" + u.stars}, "★".repeat(u.stars)), el("div", {class: "its"}, u.items.map(i => icon("items", i, "micro")))] : null); }))));
 }
+const RANKS = {platinum: "Platinum+", diamond: "Diamond+", master: "Master+"};
+function rankNote(c) {
+  const r = c.by_rank || {}; if (c.place_basis && !c.parent) return null;
+  const parts = Object.keys(RANKS).filter(k => r[k] != null).map(k => `${RANKS[k]} ${r[k].toFixed(2)}`);
+  const miss = S.rank && c.rank !== S.rank ? ` Too few ${RANKS[S.rank]} games: showing Platinum+.` : "";
+  return parts.length > 1 || miss ? el("div", {class: "note", style: "margin-top:4px"}, `By rank: ${parts.join(" · ")}.${miss}`) : null;
+}
 const GAINLABEL = {augments: "Augments", artifacts: "Artifacts & radiants", items: "Items", tempo: "Your HP", conditions: "Conditions", emblems: "Emblems"};
 function detail(c) {
   const have = c.uses;
@@ -674,8 +686,9 @@ function detail(c) {
   const why = el("div", {class: "why"},
     el("div", {class: "whybig"}, el("span", {class: "tagt " + tcls(c.tier), style: "font-size:15px"}, c.tier), el("div", {class: "num"}, c.adjusted_place.toFixed(2)), el("div", {class: "note"}, "expected avg place")),
     el("div", {}, el("h2", {}, "Why this tier"),
-      el("div", {class: "fall"}, el("span", {class: "step"}, "MetaTFT average", el("b", {}, c.avg_place.toFixed(2))), steps.length ? "→" : null, steps, steps.length ? ["→", el("span", {class: "step"}, "You", el("b", {}, c.adjusted_place.toFixed(2)))] : null),
-      el("div", {class: "note", style: "margin-top:6px"}, steps.length ? "Each step is what you hold moving this comp's expected place (− = better)." : "Nothing you hold moves this comp: it sits at MetaTFT's average. Add augments, items and units.")),
+      el("div", {class: "fall"}, el("span", {class: "step", title: c.place_basis || "MetaTFT's average place for this comp"}, c.source === "tftflow" ? (c.parent ? `${c.parent} (MetaTFT)` : "Not measured") : "MetaTFT average", el("b", {}, c.avg_place.toFixed(2))), steps.length ? "→" : null, steps, steps.length ? ["→", el("span", {class: "step"}, "You", el("b", {}, c.adjusted_place.toFixed(2)))] : null),
+      el("div", {class: "note", style: "margin-top:6px"}, steps.length ? "Each step is what you hold moving this comp's expected place (− = better)." : "Nothing you hold moves this comp: it sits at MetaTFT's average. Add augments, items and units."),
+      rankNote(c)),
     reasons.length ? el("div", {class: "reasons"}, reasons.map(([ic, v, w]) => el("div", {class: "reason"}, ic, el("span", {class: "v " + (v > 0 ? "gain" : v < 0 ? "loss" : "")}, places(v)), el("span", {class: "note"}, w)))) : null);
   // stage tabs
   const stagesBy = c.stages || [];
@@ -689,8 +702,8 @@ function detail(c) {
     cur ? el("div", {class: "stagebody"}, hexboard(cur.units, have),
       el("div", {}, el("div", {style: "font-weight:700"}, `${cur.group} · ${cur.label}`), el("p", {class: "note"}, cur.note),
         cur.units.some(u => have.includes(u.unit)) ? el("p", {class: "note"}, "Green rings: units you have.") : null,
-        (cur.alternatives || []).length ? [el("h2", {style: "margin-top:8px"}, "Other common boards at this level"),
-          cur.alternatives.map(a => el("div", {class: "irow"}, el("span", {class: "bunits"}, a.units.map(u => uchip({unit: u}, have))), el("span", {class: "bnote"}, "avg " + a.avg_place.toFixed(2))))] : null)) : null);
+        (cur.alternatives || []).length ? [el("h2", {style: "margin-top:8px"}, cur.group === "tftflow opener" ? "Adjacent openers (ours: one swap, at least as strong)" : "Other common boards at this level"),
+          cur.alternatives.map(a => el("div", {class: "irow"}, el("span", {class: "bunits"}, a.units.map(u => uchip({unit: u}, have))), el("span", {class: "bnote"}, a.note || "avg " + a.avg_place.toFixed(2))))] : null)) : null);
   // below the tabs
   const prog = c.progression || {levelling: [], carousel: []};
   const maxR = Math.max(1, ...prog.levelling.map(x => x.rerolls || 0));
@@ -718,7 +731,7 @@ function detail(c) {
       el("div", {class: "row"}, c.flex.map(f => el("span", {class: "chip", style: "padding-right:8px", title: `${f.unit}: avg place ${f.avg_place} when played in this comp, on ${pct(f.play_rate)} of its boards`}, uchip({unit: f.unit}, have), f.avg_place.toFixed(2))))]
       : (c.plus_one.length ? [el("h2", {style: "margin-top:10px"}, "+1 / flex"), el("div", {class: "row"}, c.plus_one.map(u => uchip({unit: u}, have)))] : null));
   return el("div", {class: "detail", id: "detail"},
-    el("div", {class: "dhead"}, el("span", {class: "name"}, c.name), el("span", {class: "note"}, `${styleLabel(c)} · MetaTFT ${c.metatft_tier} · expected ${st.lp != null ? (st.lp >= 0 ? "+" : "") + st.lp + " LP" : "–"} · top 4 ${pct(st.top4)} · uses ${pct(c.fit)} of your board` + (c.odds >= 0.01 ? ` · ${pct(c.odds)} of players with your units end here` : ""))),
+    el("div", {class: "dhead"}, el("span", {class: "name"}, c.name), el("span", {class: "note"}, `${styleLabel(c)} · ${c.source === "tftflow" ? "tftflow" : "MetaTFT"} ${c.metatft_tier}${c.guide && c.source !== "tftflow" ? " · tftflow " + c.guide.tier : ""}${needsNote(c)} · expected ${st.lp != null ? (st.lp >= 0 ? "+" : "") + st.lp + " LP" : "–"} · top 4 ${pct(st.top4)} · uses ${pct(c.fit)} of your board` + (c.odds >= 0.01 ? ` · ${pct(c.odds)} of players with your units end here` : ""))),
     why,
     (c.pivot && (c.pivot.keep.length || c.pivot.opener.length || c.pivot.tempo.length)) ? el("div", {class: "pivot"},
       c.pivot.keep.length ? el("div", {class: "pv"}, el("span", {class: "note"}, "Keep"), c.pivot.keep.map(u => uchip({unit: u}, [u]))) : null,
@@ -730,8 +743,8 @@ function detail(c) {
         c.availability.filter(a => a.status !== "have").map(a => el("span", {class: "avail " + a.status,
           title: a.detail + (a.min_level ? ` (from level ${a.min_level})` : "")},
           `${a.unit}: ${a.status === "ready" ? "ready" : a.status === "progress" ? `${a.value}/${a.target}` : a.status === "closed" ? "missed" : "in-game"}`))) : null,
-      c.source === "lolchess" ? el("div", {class: "pv"}, el("span", {class: "note"}, c.parent ? `lolchess variant of ${c.parent}` : "from lolchess (rescaled)")) : null) : null,
-    stageEl, el("div", {class: "cols3"}, progEl, itemEl, condEl),
+      c.source === "tftflow" ? el("div", {class: "pv"}, el("span", {class: "note"}, c.parent ? `tftflow line on ${c.parent}'s board (${c.parent}'s MetaTFT stats)` : "tftflow line MetaTFT doesn't list: expected place not measured")) : null) : null,
+    stageEl, el("div", {class: "cols3"}, progEl, itemEl, condEl), guideEl(c, have),
     (c.playbook || []).length ? el("div", {class: "col", style: "margin-top:14px"},
       el("h2", {}, `Pro playbook for this line (${styleLabel(c)})`),
       el("div", {class: "rules"}, c.playbook.map(r => el("div", {class: "rule" + (r.own ? " own" : "")},
@@ -740,6 +753,27 @@ function detail(c) {
         r.numbers.length ? el("div", {class: "row", style: "margin-top:4px"}, r.numbers.map(n => el("span", {class: "chip", style: "padding-right:8px"}, n))) : null,
         el("div", {class: "note", style: "margin-top:4px"}, `${r.area} · ${r.confidence || "?"} confidence${r.source ? " · " + r.source : ""}`)))),
       el("p", {class: "note"}, "From docs/knowledge/pro_playbook.md: dated pro and guide sources, this archetype's rules first. A plan to read before the game, not advice during it.")) : null);
+}
+function guideEl(c, have) {
+  const g = c.guide;
+  if (!g) return null;
+  const slot = x => x.unit ? uchip({unit: x.unit}, have) : el("span", {class: "slot"}, "any " + x.trait);
+  return el("div", {class: "col guide", style: "margin-top:14px"},
+    el("h2", {}, `Guide: ${g.name} (tftflow ${g.tier}, ${g.econ})`),
+    g.when_to_play ? el("p", {class: "note"}, "When to play: " + g.when_to_play) : null,
+    el("div", {class: "cols3", style: "margin-top:6px"},
+      el("div", {}, el("h2", {}, "Openers"),
+        g.openers.map(o => el("div", {}, el("div", {class: "op"}, el("b", {style: "font-size:12px"}, o.name), o.formula.map(slot),
+            o.held ? el("span", {class: "gain", style: "font-size:12px"}, "you have it") : null),
+          el("div", {class: "note"}, o.stronger_than != null ? `Example board: stronger than ${pct(o.stronger_than)} of openers its size` : ""),
+          o.adjacent.map(a => el("div", {class: "op"}, el("span", {class: "note"}, "or (ours)"), a.units.map(u => uchip({unit: u}, have)),
+            el("span", {class: "note"}, `${a.swap[0]} → ${a.swap[1]}` + (a.stronger_than != null ? ` · stronger than ${pct(a.stronger_than)}` : "")))))),
+        (g.core_items || []).length ? [el("h2", {style: "margin-top:10px"}, "Core items"), el("div", {class: "row"}, g.core_items.map(i => el("span", {class: "chip", style: "padding-right:8px"}, icon("items", i, "mini"), i)))] : null),
+      el("div", {}, el("h2", {}, "Economy plan"), el("ol", {class: "econ"}, g.econ_plan.map(e => el("li", {}, el("b", {}, e.stage), e.do)))),
+      el("div", {}, (g.tips || []).length ? [el("h2", {}, "Tips"), g.tips.map(t => el("p", {class: "note"}, t))] : null,
+        (g.variations || []).length ? [el("h2", {style: "margin-top:10px"}, "Variations"), g.variations.map(v => el("div", {class: "note"}, `${v.name}: ${v.out.join(", ")} → ${v.in.join(", ")}`))] : null)),
+    el("p", {class: "note", style: "margin-top:8px"}, "From tftflow's comp guide (private copy, used with tftflow's OK). A plan to read before the game. ",
+      el("a", {href: g.url, target: "_blank", rel: "noopener noreferrer"}, "Open on tftflow")));
 }
 // ---- augment picker ----
 let augSlot = 0, aTier = "";
@@ -753,8 +787,9 @@ function drawAugs() {
     icon("augments", a.name), el("span", {}, el("div", {class: "an"}, a.name), el("div", {class: "as"}, a.summary || a.category || "")))));
 }
 // ---- boot ----
-fetch("/api/catalog").then(r => r.json()).then(c => {
+fetch("api/catalog").then(r => r.json()).then(c => {
   CAT = c;
+  if (c.asof && c.asof.page) $("#asof").textContent = `Set 19, ${c.asof.page.split(", ").slice(0, 3).join(", ")} (read ${c.asof.read})`;
   c.units.forEach(u => UNIT[u.name] = u); c.trait_info.forEach(t => TRAIT[t.name] = t);
   for (const k of ["components", "completed", "artifacts", "radiants", "emblems"]) for (const n of c[k]) KIND[n] = k;
   for (const [made, parts] of Object.entries(c.recipes)) COMBINE[(parts.length === 1 ? [parts[0], parts[0]] : parts).slice().sort().join("|")] = made;
@@ -769,7 +804,7 @@ fetch("/api/catalog").then(r => r.json()).then(c => {
   $("#q").addEventListener("input", () => renderPool()); $("#iq").addEventListener("input", () => renderPool()); $("#traitSel").addEventListener("change", () => renderPool());
   document.querySelectorAll("#styles .btn").forEach(b => { b.classList.toggle("on", S.styles.includes(b.dataset.v));
     b.addEventListener("click", () => { S.styles = S.styles.includes(b.dataset.v) ? S.styles.filter(x => x !== b.dataset.v) : [...S.styles, b.dataset.v]; b.classList.toggle("on"); update(); }); });
-  for (const [id, key] of [["#damage", "damage"], ["#minTier", "minTier"], ["#sort", "sort"]]) { $(id).value = S[key]; $(id).addEventListener("change", () => { S[key] = $(id).value; update(); }); }
+  for (const [id, key] of [["#damage", "damage"], ["#minTier", "minTier"], ["#rank", "rank"], ["#sort", "sort"]]) { $(id).value = S[key]; $(id).addEventListener("change", () => { S[key] = $(id).value; update(); }); }
   // clear: a blank state, then reload so every control (menus, style buttons) shows it, not just the board
   $("#clear").addEventListener("click", () => { S = Object.assign(blank(), {tab: S.tab, itemKind: S.itemKind}); save(); location.reload(); });
   document.addEventListener("keydown", e => { if (e.key === "Escape") { closeTrait(); hideUnitCard(); } });

@@ -133,7 +133,7 @@ assert by["5-3"]["gold_end_combat"] == 86 and "Janna" in by["5-3"]["unlocked"]
 st = dict(by["5-3"], board=None)
 status = {r["unit"]: r["status"] for r in evaluate(S19, st)}
 assert status["Rakan"] == "READY" and status["Pyke"] == "READY" and status["Janna"] == "UNLOCKED", status
-assert status["Vayne"] == "PROGRESS"                                       # 2 of 3 Rock combats
+assert status["Vayne"] != "READY"                              # 5 star levels of Rock / Trickshot; Rock has left the panel
 
 # real-VOD fixes: HP is the round's most common reading, bounded per round; stale rules get flagged
 rec = Recorder({}, {"Galio"})

@@ -616,7 +616,7 @@ def tempo_calibration():
     static = load_set("TFTSet19")
     rows = []
     for c in pbe_comps(static):
-        if c.get("source") == "lolchess":            # its openers are its MetaTFT parent's: counted there
+        if c.get("source") in ("lolchess", "tftflow"):            # its openers are its MetaTFT parent's: counted there
             continue
         e = {x["level"]: x["round_win_rate"] for x in c.get("early", [])}
         early = [e[lv] for lv in (4, 5, 6) if lv in e]
@@ -643,7 +643,7 @@ def tempo_calibration():
           f"openers (corr {fit['corr']:+.2f}): a typical board's expected round win rate {fit['typical']:.2f}")
     f = ROOT / "data" / "models" / "tempo_calibration.json"
     f.write_text(json.dumps({"slope": out, "rwr_fit": fit,
-                             "source": "MetaTFT Set 19 PBE comps (openers' round win rates vs avg place; and vs engine/power.py "
+                             "source": "MetaTFT Set 19 comps (openers' round win rates vs avg place; and vs engine/power.py "
                                        "fight score gap to the typical board), tools/calibrate.py tempo"}, indent=1))
     return out
 
@@ -659,7 +659,7 @@ def rwr_fit(static):
     T, k, par = m["fight"]["T"], m["kinds"], m["fight"]["par"]
     rows = []
     for c in pbe_comps(static):
-        if c.get("source") == "lolchess":
+        if c.get("source") in ("lolchess", "tftflow"):
             continue
         for e in c.get("early", []):
             if e["level"] not in FILL or e.get("round_win_rate") is None:
@@ -688,7 +688,8 @@ def tier_calibration():
     static = load_set("TFTSet19")
     by = defaultdict(list)
     for c in pbe_comps(static):
-        by[c["tier"]].append(c["avg_place"])
+        if c.get("source") not in ("lolchess", "tftflow"):      # MetaTFT's letters only: a tftflow B sits at any place
+            by[c["tier"]].append(c["avg_place"])
     order = [t for t in ("S", "A", "B", "C", "D") if by.get(t)]
     cuts = {}
     s = sorted(by["S"])
@@ -701,7 +702,7 @@ def tier_calibration():
     print("MetaTFT letters:", {t: (min(v), max(v), len(v)) for t, v in by.items()})
     print("cut points (expected avg place at most):", cuts)
     f = ROOT / "data" / "models" / "tier_calibration.json"
-    f.write_text(json.dumps({"cuts": cuts, "source": "MetaTFT PBE comp letters, tools/calibrate.py tiers"}, indent=1))
+    f.write_text(json.dumps({"cuts": cuts, "source": "MetaTFT comp letters, tools/calibrate.py tiers"}, indent=1))
     return cuts
 
 

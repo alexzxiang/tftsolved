@@ -169,7 +169,7 @@ if __name__ == "__main__":
         for p in focus(static) or [p for p in plans if "avg_place" in p][:5] or plans[:5]:
             print(f"{p['id']}")
             for n, q, shared, unl in pivots(static, p, plans):
-                place = f" (PBE {q['avg_place']:.2f})" if "avg_place" in q else ""
+                place = f" (MetaTFT {q['avg_place']:.2f})" if "avg_place" in q else ""
                 print(f"   -> {q['id']}{place}: shares {', '.join(shared) or '-'}" + (f"; unlocks {', '.join(unl)}" if unl else ""))
         sys.exit()
     state = json.loads(Path(sys.argv[2]).read_text())

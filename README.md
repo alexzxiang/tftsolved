@@ -71,6 +71,7 @@ python3 -I capture/record.py --window YouTube --mask 0.7,0.6,1,1   # a VOD playi
 python3 -I capture/record.py --replay recordings/<dir>/rows.jsonl.gz   # re-parse stored OCR with a newer reader
 RIOT_API_KEY=... python3 -I tools/launch_day.py         # Set 19 launch day: crawl, train, learn traits, refresh plans
 RIOT_API_KEY=... python3 -I tools/crawl.py --platform na1 --set 18 --max-matches 500   # high-rank matches for training
+python3 -I tools/riot_comps.py 18                   # crawled boards -> comps + split-half checks (--sweep: settings)
 python3 -I engine/review.py TFTSet19 recordings/<time>/state.jsonl   # post-game review: tempo + unlocks
 python3 -I engine/augments.py TFTSet19 recordings/<dir>/state.replay.jsonl   # augment offers vs the line taken
 python3 -I tools/harvest_items.py recordings/<dir> game.mp4       # item icons from tooltips (review, then train)

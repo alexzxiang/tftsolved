@@ -192,7 +192,7 @@ def plan_notes(static, states):
         last = p["id"]
         st = {r["unit"]: r for r in evaluate(static, s) if r["unit"] in p["unlocks"]}
         block = [f"{n} {r['status'].lower()} ({r['detail']})" for n, r in st.items() if r["status"] not in ("READY", "UNLOCKED")]
-        kind = f"PBE avg place {p['avg_place']:.2f}" if "avg_place" in p else "structural plan"
+        kind = f"MetaTFT avg place {p['avg_place']:.2f}" if "avg_place" in p else "structural plan"
         out.append((s["stage"], "PLAN", f"board fits {p['id']} ({fit:.0%}, {kind})"
                     + (f"; its unlocks: {'; '.join(block)}" if block else "; its unlocks are done")))
     return out

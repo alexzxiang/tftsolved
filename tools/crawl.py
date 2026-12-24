@@ -45,14 +45,15 @@ def slim(m):
 
 
 def read_matches(root=ROOT / "data"):
-    """Every stored match: crawled gzip batches (slim) and data/matches/*.json (full, from postgame)."""
+    """Every stored match, slim: crawled gzip batches and data/matches/*.json (postgame files, slimmed on read
+    so no model ever sees a puuid or Riot ID)."""
     for f in sorted(root.glob("crawl/*/*/matches-*.jsonl.gz")):
         with gzip.open(f, "rt") as fh:
             for line in fh:
                 if line.strip():
                     yield json.loads(line)
     for f in sorted(root.glob("matches/*.json")):
-        yield json.loads(f.read_text())
+        yield slim(json.loads(f.read_text()))
 
 
 class Crawler:

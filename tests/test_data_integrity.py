@@ -59,7 +59,7 @@ for c in comps:
     for x in c["units"]:
         need(x in units, f"{n}: unit {x}")
     need(len(c["units"]) == len(set(c["units"])), f"{n}: duplicate units")
-    need(7 <= len(c["units"]) <= 10, f"{n}: {len(c['units'])} units")
+    need(6 <= len(c["units"]) <= 10, f"{n}: {len(c['units'])} units")       # 6: Choreographer Ahri fields two Barons
     need(1 <= c["avg_place"] <= 8 and 0 <= (c.get("pick_rate") or 0), f"{n}: place {c['avg_place']} pick {c.get('pick_rate')}")
     for b in c.get("board") or []:
         need(b["unit"] in units and b.get("stars", 1) in (1, 2, 3), f"{n}: board {b['unit']} {b.get('stars')}")

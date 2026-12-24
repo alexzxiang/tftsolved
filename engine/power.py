@@ -456,7 +456,7 @@ def fight_par(static, model):
     k = model["kinds"]
     acc = defaultdict(lambda: [0.0] * 7)          # sum of pick x (ehp, dps, unit / item / trait weights, items), sum of picks
     for c in pbe_comps(static):
-        if c.get("source") == "lolchess":
+        if c.get("source") in ("lolchess", "tftflow"):
             continue
         boards = []
         for e in c.get("early", []):
@@ -534,7 +534,7 @@ def lobby_at(set_name, rnd):
     cost = {u["name"]: u["cost"] for u in static["units"]}
     out = []
     for c in pbe_comps(static):
-        if c.get("source") == "lolchess" or not c.get("levelling"):
+        if c.get("source") in ("lolchess", "tftflow") or not c.get("levelling"):
             continue
         lv = max((e["level"] for e in c["levelling"] if e["stage"] is None or _rnd(e["stage"]) <= _rnd(rnd)), default=3)
         if lv <= 7 or not c.get("board"):
